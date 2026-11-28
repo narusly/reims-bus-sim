@@ -155,7 +155,7 @@ async function load() {
   presidents.forceTalk = DEBUG && params.has('bulles');
   hud.prerender(cityData, cityInfo.bounds, network, [moulin.mark]);
   $('loading').style.display = 'none';
-  audio.loadAnnouncements(); // annonces Citura si les extraits sont presents (tools/cut_citura.py)
+  audio.loadAnnouncements(); // jingles Citura + voix enregistree si elle est presente en local (tools/cut_citura.py)
   if (DEBUG) audio.onDebug = (m) => report('snd', `${fmtT()} ${m} (extraits charges : ${Object.keys(audio.ann?.buf || {}).length})`);
   audio.unlock(); // demarre tout de suite si le navigateur autorise la lecture automatique (jouer.bat)
   buildMenu();

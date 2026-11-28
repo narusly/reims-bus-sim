@@ -7,8 +7,9 @@ Les arrets absents de la video (la plupart de la O1, Schneiter, Polyclinique) pe
 fourni a part, par exemple genere avec la voix Acapela « Claire » : deposer un fichier par arret dans
 game/audio/voix (noms dans game/audio/voix/A_GENERER.txt, cree au premier lancement) et relancer.
 
-Les extraits ne sont pas versionnes (droits sur les enregistrements) : chacun les regenere a partir de
-sa propre copie de la video. Sans eux, le jeu annonce les arrets en synthese vocale.
+Les deux jingles (game/audio/jingles, 2,5 s chacun) sont publies avec le jeu. La voix (game/audio/citura)
+n'est pas versionnee : chacun la regenere a partir de sa propre copie de la video. Sans elle, le jeu dit
+les noms d'arrets en synthese vocale entre les deux jingles.
 
 Les temps ont ete releves par detection des silences, comparaison avec les deux jingles et
 reconnaissance vocale (grammaire des noms de stations). Dans la video, chaque station est annoncee
@@ -122,10 +123,16 @@ def main(video, out_dir, voix_dir="game/audio/voix", net_path="game/data/network
     x = extract_audio(video)
     if abs(len(x) / SR - DUREE_VIDEO) > 1:
         print(f"Attention : la video dure {len(x) / SR:.1f} s au lieu de {DUREE_VIDEO} s, les decoupes risquent d'etre fausses.")
-    manifest = {"source": os.path.basename(video), "jingleA": "jingle_a.wav", "jingleB": "jingle_b.wav",
-                "terminus": "terminus.wav", "stations": {}}
-    wf.write(os.path.join(out_dir, "jingle_a.wav"), SR, cut(x, *JINGLE_A, 0.02, 0.0, 0.4, -20))
-    wf.write(os.path.join(out_dir, "jingle_b.wav"), SR, cut(x, *JINGLE_B, 0.02, 0.0, 0.3, -20))
+    manifest = {"source": os.path.basename(video), "terminus": "terminus.wav", "stations": {}}
+    # Les deux jingles (2,5 s) sont publies avec le jeu, en MP3 ; la voix reste locale.
+    jingles = os.path.join(os.path.dirname(os.path.abspath(out_dir)), "jingles")
+    os.makedirs(jingles, exist_ok=True)
+    for name, span, fade in (("jingle_a", JINGLE_A, 0.4), ("jingle_b", JINGLE_B, 0.3)):
+        tmp = os.path.join(jingles, name + ".wav")
+        wf.write(tmp, SR, cut(x, *span, 0.02, 0.0, fade, -20))
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", tmp, "-codec:a", "libmp3lame", "-b:a", "128k",
+                        os.path.join(jingles, name + ".mp3")], check=True)
+        os.remove(tmp)
     wf.write(os.path.join(out_dir, "terminus.wav"), SR, cut(x, *TERMINUS, 0.08, 0.15, 0.05, -17))
     for name, t0, t1 in STATIONS:
         f = slug(name) + ".wav"

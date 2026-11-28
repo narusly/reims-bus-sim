@@ -6,7 +6,7 @@ Simulateur de conduite 3D du réseau **Grand Reims Mobilités**, dans le navigat
 
 ## Jouer en ligne
 
-**https://narusly.github.io/reims-bus-sim/** dans Chrome ou Edge, sur ordinateur. Rien à installer. La manette PS5 ou Xbox se branche en USB ou en Bluetooth : appuyer sur une touche dans le menu pour la faire détecter, puis cliquer une fois dans la page pour activer le son. La version en ligne annonce les arrêts en synthèse vocale, car les extraits Citura ne sont pas publiés.
+**https://narusly.github.io/reims-bus-sim/** dans Chrome ou Edge, sur ordinateur. Rien à installer. La manette PS5 ou Xbox se branche en USB ou en Bluetooth : appuyer sur une touche dans le menu pour la faire détecter, puis cliquer une fois dans la page pour activer le son. La version en ligne joue les jingles Citura, mais dit les noms d'arrêts en synthèse vocale : la voix enregistrée n'est pas publiée.
 
 ## Lancer le jeu sur son PC
 
@@ -42,7 +42,7 @@ Navigateur conseillé : **Edge ou Chrome** (lecture fiable de la manette). Il fa
 - **Pénalités** : arrêt manqué, départ en avance, retard, freinage brusque avec des voyageurs, excès de vitesse (50 km/h ; 30 km/h pour le tram dans l'hyper-centre), accrochage, collision avec un tram.
 - **Note sur 20** en fin de service. On peut ensuite enchaîner le service retour au départ du terminus.
 - **Jour et nuit** selon l'heure du service (fenêtres allumées et phares la nuit).
-- **Annonces des arrêts façon Citura** : jingle, nom de l'arrêt, carillon, et « Terminus » avant le nom du terminus, avec la voix et les jingles du tram Citura de 2018. 22 des 24 stations du tram sont dites par la vraie voix, ainsi que Gare Centre et Opéra sur la O1. Les autres arrêts sont nommés par la synthèse vocale de Windows entre les mêmes jingles. Ces extraits ne sont pas fournis (voir *Régénérer les données*). Sans eux, le jeu annonce « Prochain arrêt » en synthèse vocale.
+- **Annonces des arrêts façon Citura** : jingle, nom de l'arrêt, carillon, et « Terminus » avant le nom du terminus, avec la voix et les jingles du tram Citura de 2018. 22 des 24 stations du tram sont dites par la vraie voix, ainsi que Gare Centre et Opéra sur la O1. Les autres arrêts sont nommés par la synthèse vocale entre les mêmes jingles. Les deux jingles (`game/audio/jingles`, 2,5 s chacun) sont fournis. La voix n'est pas fournie (voir *Régénérer les données*) : sans elle, tous les noms passent en synthèse vocale, toujours entre les jingles.
 - Les **trams** circulent aux heures réelles du GTFS. Le gong sonne quand un tram arrive sur vous.
 - **Le moulin de la Housse**, à 74 m du terminus de la O1 : la sculpture de Jacques-Victor André (1997, acier inoxydable) à sa place réelle sur le campus, avec sa flèche octogonale évasée, son moyeu ovale et sa longue barre rayée en hélice, immobile comme la vraie. Un panneau raconte son histoire. Le moulin à vent d'origine se dressait à l'emplacement de l'actuel château d'eau, modélisé lui aussi.
 - **Des « futurs présidents » perdus au terminus** : cinq personnages génériques en costume (attaché-case, plan déplié, téléphone, écharpe tricolore) errent sur la pelouse derrière l'abribus Moulin de la Housse. Ils répètent « Je suis perdu(e) dans la banlieue », en bulle et à voix haute quand le bus est à l'arrêt près d'eux.
@@ -67,6 +67,7 @@ Trois niveaux dans le menu : **Basse** (PC lents, résolution réduite, moins d'
 - Photo aérienne le long de la O1 : BD ORTHO © [IGN](https://geoservices.ign.fr/bdortho), licence ouverte Etalab 2.0 (WMTS de la Géoplateforme).
 - Rues, parcs, arbres hors O1, voies ferrées, cathédrale et châteaux d'eau : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright), licence ODbL.
 - Moteur 3D : [three.js](https://threejs.org) r160 (MIT), fourni dans `game/vendor/`.
+- Jingles des annonces (`game/audio/jingles`) : extraits des annonces du tram Citura de 2018. Droits réservés à leurs titulaires, utilisés sans but commercial, et retirés sur simple demande.
 - Sculpture « Moulin de la Housse » : emplacement et socle d'après OpenStreetMap (way 557011995). Les proportions sont estimées d'après une vidéo, faute de dimensions publiées.
 - Moulin de 1618 : restitué d'après le *Pourtraict de la ville, cité et université de Reims*, gravé par Hugues Picart en 1618 (Bibliothèque municipale de Reims, XXXI III C 1, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:XXXI_III_c1_BMR22_245_plan_Reims_par_Picart_(moulin).jpg)).
 
@@ -110,7 +111,7 @@ Les extraits (`game/audio/citura/`, `game/audio/voix/`) ne sont pas versionnés,
 tools/build_network.py   GTFS -> network.json (ligne O1, tram, horaires du jour)
 tools/build_city.py      Overpass/OSM + BD TOPO -> city.json (rues, sens uniques, bâtiments et styles)
 tools/build_ortho.py     BD ORTHO -> carrés de photo aérienne, arbres repérés, couleur des toits
-tools/cut_citura.py      vidéo des annonces Citura -> extraits audio + manifeste (non versionnés)
+tools/cut_citura.py      vidéo des annonces Citura -> jingles (publiés) + voix et manifeste (non versionnés)
 tools/serve.py           serveur local sans cache
 game/js/city.js          ville 3D : bâtiments fusionnés par blocs, rues, arbres instanciés par cases
 game/js/buildings.js     façades (atlas + shader), toits à pans ou terrasses, fenêtres allumées la nuit

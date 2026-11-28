@@ -45,13 +45,19 @@ export class Audio {
   }
 
   // --- Annonces des arrets facon Citura -----------------------------------------------------------------
-  // Extraits locaux (game/audio/citura, generes par tools/cut_citura.py, non versionnes). Sans eux : synthese.
-  async loadAnnouncements(base = 'audio/citura/') {
+  // Les deux jingles (audio/jingles, publies) sont toujours la. La voix enregistree (audio/citura, generee par
+  // tools/cut_citura.py, non publiee) n'existe qu'en local ; sinon les noms passent en synthese vocale.
+  async loadAnnouncements(base = 'audio/') {
+    const files = { A: `${base}jingles/jingle_a.mp3`, B: `${base}jingles/jingle_b.mp3` };
     try {
-      const r = await fetch(base + 'manifest.json');
-      if (!r.ok) return false;
-      this.ann = { base, man: await r.json(), buf: {} };
-    } catch (e) { return false; }
+      const r = await fetch(`${base}citura/manifest.json`);
+      if (r.ok) {
+        const man = await r.json();
+        files.T = `${base}citura/${man.terminus}`;
+        for (const [k, f] of Object.entries(man.stations)) files[`s:${k}`] = `${base}citura/${f}`;
+      }
+    } catch (e) { /* pas de voix enregistree */ }
+    this.ann = { files, buf: {} };
     if (this.ctx) this.decodeAnnouncements();
     return true;
   }
@@ -60,23 +66,29 @@ export class Audio {
     const ann = this.ann;
     if (!ann || ann.decoding) return;
     ann.decoding = true;
-    const files = { A: ann.man.jingleA, B: ann.man.jingleB, T: ann.man.terminus };
-    for (const [k, f] of Object.entries(ann.man.stations)) files[`s:${k}`] = f;
-    await Promise.all(Object.entries(files).map(async ([k, f]) => {
-      try { ann.buf[k] = await this.ctx.decodeAudioData(await (await fetch(ann.base + f)).arrayBuffer()); } catch (e) { /* extrait absent */ }
+    await Promise.all(Object.entries(ann.files).map(async ([k, url]) => {
+      try {
+        const r = await fetch(url);
+        if (r.ok) ann.buf[k] = await this.ctx.decodeAudioData(await r.arrayBuffer());
+      } catch (e) { /* extrait absent */ }
     }));
   }
 
-  get citura() { return !!(this.ann && this.ann.buf.A && this.ann.buf.B); }
+  get citura() { return !!(this.ann && this.ann.buf.A && this.ann.buf.B); } // jingles disponibles
 
   // Jingle, nom de l'arret (voix enregistree si on l'a, sinon synthese), carillon ; « Terminus » avant le nom.
   announceStop(raw, name, terminus = false) {
     if (!this.enabled) return;
     const b = this.ann?.buf;
     if (!this.ready || !this.citura) { this.say(terminus ? `Prochain arrêt : ${name}. Terminus.` : `Prochain arrêt : ${name}`); return; }
+    const voice = b[`s:${raw}`];
     const seq = [{ buf: b.A }, { wait: 0.7 }];
-    if (terminus) seq.push(b.T ? { buf: b.T } : { say: 'Terminus' }, { wait: 0.5 });
-    seq.push(b[`s:${raw}`] ? { buf: b[`s:${raw}`] } : { say: name }, { wait: 0.7 }, { buf: b.B });
+    if (terminus && !voice && !b.T) seq.push({ say: `Terminus. ${name}` }); // une seule phrase en synthese
+    else {
+      if (terminus) seq.push(b.T ? { buf: b.T } : { say: 'Terminus' }, { wait: 0.5 });
+      seq.push(voice ? { buf: voice } : { say: name });
+    }
+    seq.push({ wait: 0.7 }, { buf: b.B });
     this.playSeq(seq);
   }
 

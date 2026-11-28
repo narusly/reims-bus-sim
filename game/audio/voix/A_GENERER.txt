@@ -1,0 +1,19 @@
+Arrets sans enregistrement dans la video Citura : texte a faire dire, puis nom du fichier a deposer ici.
+
+Danemark                 -> danemark.mp3
+Baussonnet               -> baussonnet.mp3
+Romains                  -> romains.mp3
+Gare Clairmarais         -> gare_clairmarais.mp3
+Étape                    -> etape.mp3
+Chanzy                   -> chanzy.mp3
+Conservatoire            -> conservatoire.mp3
+Venise                   -> venise.mp3
+Saint-Maurice            -> st_maurice.mp3
+Saint-Timothée           -> st_timothee.mp3
+Gouraud                  -> gouraud.mp3
+Crayères                 -> crayeres.mp3
+I.U.T.                   -> i_u_t.mp3
+Moulin de la Housse      -> moulin_housse.mp3
+Loges-Coquault           -> loges_coquault.mp3
+Schneiter                -> schneiter.mp3
+Polyclinique             -> polyclinique.mp3

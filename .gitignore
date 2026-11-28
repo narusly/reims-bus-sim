@@ -1,0 +1,9 @@
+# Donnees brutes telechargees (GTFS, tuiles OSM) : regenerables avec les scripts de tools/
+data/raw/
+__pycache__/
+*.pyc
+
+# Extraits des annonces Citura (droits sur les enregistrements) : regeneres par tools/cut_citura.py
+game/audio/citura/
+game/audio/voix/*
+!game/audio/voix/A_GENERER.txt

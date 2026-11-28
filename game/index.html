@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reims Bus Simulator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect x='6' y='10' width='52' height='40' rx='8' fill='%23e94f0e'/%3E%3Crect x='12' y='16' width='40' height='16' rx='3' fill='%23dff1ff'/%3E%3Ccircle cx='18' cy='52' r='6' fill='%23222'/%3E%3Ccircle cx='46' cy='52' r='6' fill='%23222'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="view"></div>
+
+<div id="loading">
+  <div class="logo">REIMS <span>BUS</span> SIMULATOR</div>
+  <div id="loadmsg">Démarrage…</div>
+</div>
+
+<div id="menu" class="overlay" style="display:none">
+  <div class="panel">
+    <div class="logo">REIMS <span>BUS</span> SIMULATOR</div>
+    <div class="sub">Ligne O1 Danemark ↔ Moulin de la Housse · Tram A / B · horaires réels du réseau</div>
+    <div id="menurows" class="rows"></div>
+    <div class="help">
+      <div class="col">
+        <h3>Manette PS5</h3>
+        <p><kbd>R2</kbd> accélérer · <kbd>L2</kbd> freiner · <kbd>stick G</kbd> volant</p>
+        <p><kbd>✕</kbd> portes · <kbd>□</kbd> marche arrière · <kbd>△</kbd> caméra</p>
+        <p><kbd>○</kbd> klaxon · <kbd>L1</kbd>/<kbd>R1</kbd> clignotants · <kbd>stick D</kbd> regarder</p>
+        <p><kbd>Options</kbd> pause · <kbd>Create</kbd> revenir sur la ligne · <kbd>↑</kbd> guidage</p>
+      </div>
+      <div class="col">
+        <h3>Clavier</h3>
+        <p><kbd>Z</kbd> accélérer · <kbd>S</kbd> freiner · <kbd>Q</kbd>/<kbd>D</kbd> volant</p>
+        <p><kbd>Espace</kbd> portes · <kbd>R</kbd> marche arrière · <kbd>C</kbd> caméra</p>
+        <p><kbd>K</kbd> klaxon · <kbd>A</kbd>/<kbd>E</kbd> clignotants · <kbd>G</kbd> guidage</p>
+        <p><kbd>Échap</kbd> pause · <kbd>Retour arrière</kbd> revenir sur la ligne</p>
+      </div>
+    </div>
+    <div id="padstate" class="pad">Manette : appuie sur une touche pour la détecter</div>
+    <div id="sndstate" class="pad" hidden>🔇 Son bloqué par le navigateur : clique une fois dans la fenêtre (la manette ne suffit pas)</div>
+    <div class="credits">Données : Grand Reims Mobilités (GTFS, licence ouverte Etalab) · Bâtiments et photo aérienne © IGN (BD TOPO, BD ORTHO, licence ouverte) · © contributeurs OpenStreetMap (ODbL) · Jeu non officiel</div>
+  </div>
+</div>
+
+<div id="hud" style="display:none">
+  <div id="topleft">
+    <div class="line"><span id="linebadge">O1</span><span id="headsign"></span></div>
+    <div class="score">Note de service <b id="score">100</b></div>
+    <div id="guideState"></div>
+    <div id="fps"></div>
+  </div>
+  <div id="nextstop">
+    <div class="lbl">Prochain arrêt</div>
+    <div class="name"></div>
+    <div class="info"><span class="sched"></span><span class="dist"></span><span class="delta"></span></div>
+    <div id="req">PAS DE DEMANDE</div>
+  </div>
+  <canvas id="minimap" width="220" height="220"></canvas>
+  <div id="toasts"></div>
+  <div id="dash">
+    <div class="pedals"><div class="bar"><i id="brk"></i></div><div class="bar thr"><i id="thr"></i></div></div>
+    <div class="speedo"><div id="speed">0</div><div class="unit">km/h</div></div>
+    <div class="limit"><span id="limit">50</span></div>
+    <div class="cells">
+      <div class="cell"><span id="blinkL" class="ind">◀</span><span id="gear">N</span><span id="blinkR" class="ind">▶</span></div>
+      <div class="cell clock" id="clock">00:00:00</div>
+      <div class="cell"><span id="doors" class="ind door">PORTES</span></div>
+      <div class="cell">👤 <b id="onboard">0</b></div>
+    </div>
+  </div>
+  <div id="sound">🔇 Clique dans la fenêtre pour activer le son</div>
+</div>
+
+<div id="pause" class="overlay" style="display:none">
+  <div class="panel small"><h2>Pause</h2><div id="pauserows" class="rows"></div></div>
+</div>
+
+<div id="results" class="overlay" style="display:none">
+  <div class="panel">
+    <h2>Fin de service</h2>
+    <div id="note"></div>
+    <div id="notemsg"></div>
+    <div id="stats"></div>
+    <ul id="penalties"></ul>
+    <div id="resultrows" class="rows"></div>
+  </div>
+</div>
+
+<pre id="errlog"></pre>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

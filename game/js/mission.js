@@ -2,6 +2,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { makePerson } from './models.js';
 import { rng } from './geo.js';
+import { heightAt } from './terrain.js';
 
 export const fmt = (sec) => {
   sec = Math.round(sec);
@@ -237,7 +238,8 @@ export class Mission {
         const sideSign = this.isBus ? st.side || 1 : 1;
         const rx = -a.tz * sideSign, rz = a.tx * sideSign;
         const bx = this.isBus ? shelter.x : a.x + rx * 3.0, bz = this.isBus ? shelter.z : a.z + rz * 3.0;
-        p.position.set(bx + a.tx * along + rx * side, this.isBus ? 0.12 : 0.32, bz + a.tz * along + rz * side);
+        const px = bx + a.tx * along + rx * side, pz = bz + a.tz * along + rz * side;
+        p.position.set(px, heightAt(px, pz) + (this.isBus ? 0.12 : 0.32), pz);
         p.rotation.y = Math.atan2(-rx, -rz) + (this.r() - 0.5);
         this.scene.add(p);
         const rec = { mesh: p, state: 'wait', stop: this.next };
@@ -254,7 +256,7 @@ export class Mission {
           const step = Math.min(d, 1.5 * dt);
           p.mesh.position.x += (dx / d) * step; p.mesh.position.z += (dz / d) * step;
           p.mesh.rotation.y = Math.atan2(dx, dz);
-          p.mesh.position.y = (this.isBus ? 0.12 : 0.32) + Math.abs(Math.sin(performance.now() / 120)) * 0.05;
+          p.mesh.position.y = heightAt(p.mesh.position.x, p.mesh.position.z) + (this.isBus ? 0.12 : 0.32) + Math.abs(Math.sin(performance.now() / 120)) * 0.05;
         }
       }
       if (p.state === 'gone') { this.scene.remove(p.mesh); p.dead = true; }
@@ -290,7 +292,7 @@ export class Mission {
   spawnAlight() {
     const [x, z] = this.doorPoint(1);
     const p = makePerson(this.r);
-    p.position.set(x, this.isBus ? 0.12 : 0.32, z);
+    p.position.set(x, heightAt(x, z) + (this.isBus ? 0.12 : 0.32), z);
     this.scene.add(p);
     const pose = this.vehicle.pose();
     const rx = -pose.fz, rz = pose.fx;

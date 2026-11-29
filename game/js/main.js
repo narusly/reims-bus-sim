@@ -13,6 +13,7 @@ import { offsetPts, clamp, lerp } from './geo.js';
 import { buildMoulin, moulinClearings } from './landmarks.js';
 import { buildPresidents, presidentsClearing } from './presidents.js';
 import { OrthoGround, makeCorridor } from './ortho.js';
+import { loadTerrain, TerrainGround, heightAt, surfaceAt, terrainInfo } from './terrain.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -66,7 +67,8 @@ addEventListener('resize', () => {
 // Erreurs visibles a l'ecran (utile pour me les remonter)
 const errors = [];
 const DEBUG = params.has('debug');
-const report = (kind, msg) => { if (DEBUG) fetch(`/__${kind}?${encodeURIComponent(msg)}`).catch(() => {}); };
+const TAG = params.get('tag') ? `[${params.get('tag')}] ` : ''; // simulations en parallele : journal separable
+const report = (kind, msg) => { if (DEBUG) fetch(`/__${kind}?${encodeURIComponent(TAG + msg)}`).catch(() => {}); };
 const TEST = +(params.get('test') || 0); // pilote automatique accelere (verification)
 const SIM = +(params.get('sim') || 0);   // simulation complete sans rendu, en secondes de jeu
 const MOULIN = params.get('moulin') === '1618' ? '1618' : 'actuel'; // sculpture de 1997, ou restitution du moulin de 1618
@@ -91,7 +93,7 @@ const fmtT = () => (game ? fmt(game.T) : '');
 addEventListener('pointerdown', () => audio.unlock());
 addEventListener('keydown', () => audio.unlock());
 
-let city, network, cityInfo, moulin, presidents, ortho;
+let city, network, cityInfo, moulin, presidents, ortho, terrain;
 let state = 'loading';
 let game = null;
 
@@ -119,8 +121,9 @@ function applyLighting(T, cx, cz) {
   sun.color.set(deg < 8 ? '#ffc58f' : '#fff3df');
   const ce = Math.max(0.12, Math.cos(el));
   const dir = new THREE.Vector3(Math.sin(az) * ce, Math.max(0.15, Math.sin(el)), -Math.cos(az) * ce).normalize();
-  sun.position.set(cx + dir.x * 300, dir.y * 300, cz + dir.z * 300);
-  sun.target.position.set(cx, 0, cz);
+  const gy = heightAt(cx, cz);
+  sun.position.set(cx + dir.x * 300, gy + dir.y * 300, cz + dir.z * 300);
+  sun.target.position.set(cx, gy, cz);
   const night = 1 - day;
   if (cityInfo) cityInfo.setNight(night * 0.95);
   if (network) network.setNight(night);
@@ -139,6 +142,7 @@ async function load() {
     fetch('data/city.json').then((r) => r.json()),
     optional('data/ortho/index.json'),   // photo aerienne le long de la O1 (tools/build_ortho.py)
     optional('data/ortho/trees.json'),
+    loadTerrain(),                       // relief LiDAR HD (tools/build_terrain.py) ; sans lui, ville plate
   ]);
   const corridor = orthoIndex ? makeCorridor(net) : null;
   status(`Construction de Reims : ${cityData.buildings.length.toLocaleString('fr-FR')} bâtiments…`);
@@ -146,6 +150,7 @@ async function load() {
   city = cityData;
   cityInfo = buildCity(cityData, scene, settings.quality, [...moulinClearings(net.origin, MOULIN), ...presidentsClearing(net)],
     { corridor, extraTrees: orthoTrees });
+  if (terrainInfo.ok) terrain = new TerrainGround(scene, cityData, settings.quality);
   if (orthoIndex) ortho = new OrthoGround(scene, orthoIndex, corridor, renderer, settings.quality);
   status('Pose des voies du tram et des arrêts…');
   await new Promise((r) => setTimeout(r, 30));
@@ -277,7 +282,7 @@ function startService(choice) {
     return;
   }
   const vehicle = route.mode === 'bus' ? new BusVehicle(scene, route, cityInfo.collide) : new TramVehicle(scene, route);
-  vehicle.place(route.path, route.stops[0].s);
+  vehicle.place(route.path, DEBUG && params.get('at') ? +params.get('at') : route.stops[0].s); // at= : captures le long de la ligne
   network.traffic.exclude = route.mode === 'tram' ? trip : null;
   const mission = new Mission({ route, trip, vehicle, audio, hud, scene, seed: trip.t[0][1] });
   const T = trip.t[0][1] - 75;
@@ -299,6 +304,7 @@ function startService(choice) {
   hud.toast(route.mode === 'bus' ? 'Ouvre les portes (✕ / Espace) pour faire monter les voyageurs' : 'Ouvre les portes (✕ / Espace) au quai', 'info', null, 7);
   if (!audio.ready) hud.toast('Clique une fois dans la fenêtre pour activer le son', 'warn', null, 8);
   if (SIM) setTimeout(runSim, 0);
+  if (DEBUG) report('stops', route.stops.map((st) => `${st.name}=${Math.round(st.s)}`).join(' ') + ` long=${Math.round(route.path.length)}`);
 }
 
 function endGame() {
@@ -351,8 +357,8 @@ function placeBeacon(t) {
   const m = game.mission, st = m.nextStop, b = game.beacon;
   if (!st || m.service || m.finished) { b.visible = false; return; }
   b.visible = true;
-  if (game.route.mode === 'bus') b.position.set(st.bay.x, 0.3, st.bay.z);
-  else { const a = game.route.path.at(st.s); b.position.set(a.x, 0.5, a.z); }
+  if (game.route.mode === 'bus') b.position.set(st.bay.x, surfaceAt(st.bay.x, st.bay.z) + 0.3, st.bay.z);
+  else { const a = game.route.path.at(st.s); b.position.set(a.x, game.route.path.yAt(st.s) + 0.5, a.z); }
   const k = 1 + Math.sin(t * 4) * 0.12;
   b.userData.ring.scale.set(k, k, k);
 }
@@ -371,28 +377,29 @@ function updateCamera(dt) {
     const yaw = pose.yaw - game.look * 1.6;
     const [dx, dy, dz] = pose.driver;
     camera.position.set(dx, dy, dz);
-    camera.lookAt(dx + Math.sin(yaw) * 20, dy - 1.2 - st.lookY * 6, dz + Math.cos(yaw) * 20);
+    camera.lookAt(dx + Math.sin(yaw) * 20, dy - 1.2 - st.lookY * 6 + Math.tan(pose.pitch || 0) * 20, dz + Math.cos(yaw) * 20);
     camera.fov = 70;
   } else {
     const back = game.cam === 0 ? (isTram ? 24 : 15) : 26;
     const up = game.cam === 0 ? (isTram ? 8 : 6.2) : 58;
     const yaw = pose.yaw + game.look * Math.PI;
-    const target = tmpV.set(pose.x - Math.sin(yaw) * back, up, pose.z - Math.cos(yaw) * back);
+    const target = tmpV.set(pose.x - Math.sin(yaw) * back, pose.y + up, pose.z - Math.cos(yaw) * back);
     if (!game.camPos) game.camPos = target.clone();
     game.camPos.lerp(target, 1 - Math.exp(-dt * (game.cam === 0 ? 4 : 3)));
     camera.position.copy(game.camPos);
-    camera.lookAt(pose.x + pose.fx * 5, game.cam === 0 ? 1.8 : 0, pose.z + pose.fz * 5);
+    camera.lookAt(pose.x + pose.fx * 5, pose.y + (game.cam === 0 ? 1.8 : 0), pose.z + pose.fz * 5);
     camera.fov = 62;
   }
   if (SHOT && moulin) { // vue fixe sur le moulin pour les captures de verification
     const [a, d, h, ty = 8, cx = moulin.x, cz = moulin.z] = SHOT, r = (a * Math.PI) / 180; // centre par defaut : le moulin
-    camera.position.set(cx + Math.cos(r) * d, h, cz + Math.sin(r) * d);
-    camera.lookAt(cx, ty, cz);
+    const gy = heightAt(cx, cz);
+    camera.position.set(cx + Math.cos(r) * d, gy + h, cz + Math.sin(r) * d);
+    camera.lookAt(cx, gy + ty, cz);
     camera.fov = 55;
   }
   camera.updateProjectionMatrix();
-  headlight.position.set(pose.driver[0] + pose.fx * 1.6, 1.2, pose.driver[2] + pose.fz * 1.6);
-  headlight.target.position.set(pose.driver[0] + pose.fx * 25, 0, pose.driver[2] + pose.fz * 25);
+  headlight.position.set(pose.driver[0] + pose.fx * 1.6, pose.y + 1.0, pose.driver[2] + pose.fz * 1.6);
+  headlight.target.position.set(pose.driver[0] + pose.fx * 25, pose.y + Math.tan(pose.pitch || 0) * 25 - 0.2, pose.driver[2] + pose.fz * 25);
 }
 
 // --- Boucle -----------------------------------------------------------------------------------------
@@ -433,8 +440,9 @@ function frame(now) {
     else drive(dt);
   }
   if (moulin) moulin.update(dt);
+  if (terrain) terrain.update(dt, camera.position.x, camera.position.z);
   if (ortho) ortho.update(dt, camera.position.x, camera.position.z);
-  if (cityInfo) cityInfo.ground.position.set(Math.round(camera.position.x / 100) * 100, -0.03, Math.round(camera.position.z / 100) * 100);
+  if (cityInfo) cityInfo.ground.position.set(Math.round(camera.position.x / 100) * 100, cityInfo.groundY, Math.round(camera.position.z / 100) * 100);
   renderer.render(scene, camera);
 }
 
@@ -512,7 +520,7 @@ function drive(dt, light = false) {
     g.dbgT = (g.dbgT || 0) + dt;
     if (g.dbgT > (TEST ? 10 : 2)) {
       g.dbgT = 0;
-      report('st', JSON.stringify({ T: Math.round(g.T), kmh: Math.round(v.v * 36) / 10, s: Math.round(trk.s), dist: Math.round(trk.dist), next: m.next, nextName: m.nextStop?.name, nextS: Math.round(m.nextStop?.s || 0), onboard: m.onboard, score: m.score, doors: v.doorsOpen, trams: network.traffic.active.length, snd: audio.ctx?.state, fps: Math.round(1 / Math.max(dt, 1e-3)) }));
+      report('st', JSON.stringify({ x: Math.round(v.x), z: Math.round(v.z), y: Math.round(pose.y * 10) / 10, T: Math.round(g.T), kmh: Math.round(v.v * 36) / 10, s: Math.round(trk.s), dist: Math.round(trk.dist), next: m.next, nextName: m.nextStop?.name, nextS: Math.round(m.nextStop?.s || 0), onboard: m.onboard, score: m.score, doors: v.doorsOpen, trams: network.traffic.active.length, snd: audio.ctx?.state, fps: Math.round(1 / Math.max(dt, 1e-3)) }));
     }
   }
   if (m.finished && !g.endShown) {

@@ -1,6 +1,7 @@
 // Reperes modelises a la main : le moulin de la Housse (restitution) et les chateaux d'eau.
 import * as THREE from '../vendor/three.module.js';
 import { mergeBoxes } from './models.js';
+import { heightAt } from './terrain.js';
 
 // --- Outils ------------------------------------------------------------------------------------------
 
@@ -474,7 +475,7 @@ function buildSculpture(scene, origin, collide, shadows) {
   const [x, z] = sitePosition(origin, SCULPTURE.site);
   const { height: H, baseWidth: wb, bar } = SCULPTURE;
   const g = new THREE.Group();
-  g.position.set(x, 0, z);
+  g.position.set(x, heightAt(x, z) - 0.05, z);
   const rOf = (w) => w / 2 / Math.cos(Math.PI / 8);                            // octogone de largeur w
   const widthAt = (y) => 0.16 + (wb - 0.16) * (1 - (y - 0.2) / (H - 0.2)) ** 1.6; // evasee vers la base
   const prof = [new THREE.Vector2(0.001, 0.2)];
@@ -501,7 +502,7 @@ function buildSculpture(scene, origin, collide, shadows) {
   g.traverse((o) => { if (o.isMesh) { o.castShadow = shadows; o.receiveShadow = shadows; } });
 
   const sign = infoSign(shadows, SIGN_SCULPTURE);
-  sign.position.set(x + SCULPTURE.signOffset[0], 0, z + SCULPTURE.signOffset[1]);
+  sign.position.set(x + SCULPTURE.signOffset[0], heightAt(x + SCULPTURE.signOffset[0], z + SCULPTURE.signOffset[1]) - 0.05, z + SCULPTURE.signOffset[1]);
   sign.rotation.y = yawOf(SCULPTURE.signFacing);
   scene.add(g, sign);
   addPoly(collide, octagon(x, z, 3.0), H);
@@ -519,16 +520,16 @@ function buildMill1618(scene, origin, collide, shadows) {
   const [x, z] = sitePosition(origin, SITE);
 
   const mill = millBody(shadows);
-  mill.group.position.set(x, 0, z);
+  mill.group.position.set(x, heightAt(x, z) - 0.1, z);
   mill.group.rotation.y = yawOf(FACING);
 
   const winMat = new THREE.MeshLambertMaterial({ color: '#2b3440', emissive: '#ffc874', emissiveIntensity: 0 });
   const house = millerHouse(shadows, winMat);
-  house.position.set(x + HOUSE_OFFSET[0], 0, z + HOUSE_OFFSET[1]);
+  house.position.set(x + HOUSE_OFFSET[0], heightAt(x + HOUSE_OFFSET[0], z + HOUSE_OFFSET[1]) - 0.3, z + HOUSE_OFFSET[1]);
   house.rotation.y = Math.atan2(-HOUSE_FRONT[1], HOUSE_FRONT[0]); // +x local vers l'avenue
 
   const sign = infoSign(shadows, SIGN_1618);
-  sign.position.set(x + SIGN_OFFSET[0], 0, z + SIGN_OFFSET[1]);
+  sign.position.set(x + SIGN_OFFSET[0], heightAt(x + SIGN_OFFSET[0], z + SIGN_OFFSET[1]) - 0.05, z + SIGN_OFFSET[1]);
   sign.rotation.y = yawOf(SIGN_FACING);
 
   scene.add(mill.group, house, sign);

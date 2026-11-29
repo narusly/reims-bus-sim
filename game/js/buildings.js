@@ -238,6 +238,24 @@ if (vTileInfo.z >= 0.0) {
   vec4 tx = textureGrad(facadeAtlas, auv, dFdx(gd), dFdy(gd));
   diffuseColor.rgb *= tx.rgb;
   winMask = tx.a;
+} else if (vTileInfo.z < -1.5) {
+  // Toits : tuiles, ardoises, zinc ou gravillons, dessines au metre pres (fondus au loin contre le moire)
+  vec2 ruv = vFacadeUv;
+  float k = vTileInfo.x, shade = 1.0;
+  if (k < 1.5) {
+    float row = floor(ruv.y / 0.32), fy = fract(ruv.y / 0.32), cx = ruv.x / 0.22 + row * 0.5, fx = fract(cx);
+    shade = (0.88 + 0.22 * facadeHash(vec2(floor(cx), row))) * mix(0.6, 1.0, smoothstep(0.0, 0.2, fy)) * mix(0.82, 1.0, smoothstep(0.0, 0.08, min(fx, 1.0 - fx)));
+  } else if (k < 2.5) {
+    float row = floor(ruv.y / 0.2), fy = fract(ruv.y / 0.2), cx = ruv.x / 0.3 + row * 0.5, fx = fract(cx);
+    shade = (0.9 + 0.16 * facadeHash(vec2(floor(cx), row))) * mix(0.72, 1.0, smoothstep(0.0, 0.14, fy)) * mix(0.88, 1.0, smoothstep(0.0, 0.05, min(fx, 1.0 - fx)));
+  } else if (k < 3.5) {
+    float d = abs(fract(ruv.x / 0.5) - 0.5);
+    shade = 0.94 + 0.16 * (1.0 - smoothstep(0.02, 0.05, d)) - 0.05 * smoothstep(0.05, 0.1, d) * step(0.5, fract(ruv.x / 1.0));
+  } else {
+    shade = 0.91 + 0.09 * facadeHash(floor(ruv * 11.0)) + 0.06 * facadeHash(floor(ruv * 1.7));
+  }
+  float fade = clamp(length(fwidth(ruv)) * (k < 2.5 ? 4.0 : 2.0), 0.0, 1.0);
+  diffuseColor.rgb *= mix(shade, 0.9, fade);
 }`)
       .replace('#include <emissivemap_fragment>', `
 if (winMask > 0.5 && nightLevel > 0.01) {
@@ -247,7 +265,7 @@ if (winMask > 0.5 && nightLevel > 0.01) {
   totalEmissiveRadiance += warm * lit * nightLevel * winMask;
 }`);
   };
-  mat.customProgramCacheKey = () => 'facade-v1';
+  mat.customProgramCacheKey = () => 'facade-v2';
   return { material: mat, setNight: (n) => { night.value = n; } };
 }
 
@@ -262,25 +280,49 @@ export class FacadeBuilder {
   }
   // Face plane a normale calculee (toits, pignons). Orientee vers le ciel, ou, si elle est verticale,
   // a l'oppose du centre du batiment (cx, cz).
-  face(pts, c, cx = 0, cz = 0) {
+  face(pts, c, cx = 0, cz = 0, down = false) {
     const [a, b, d] = pts;
     const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     const L = Math.hypot(nx, ny, nz) || 1;
     nx /= L; ny /= L; nz /= L;
-    const flip = Math.abs(ny) > 0.02 ? ny < 0 : nx * (a[0] - cx) + nz * (a[2] - cz) < 0;
+    const flip = Math.abs(ny) > 0.02 ? (down ? ny > 0 : ny < 0) : nx * (a[0] - cx) + nz * (a[2] - cz) < 0;
     if (flip) { nx = -nx; ny = -ny; nz = -nz; pts = pts.slice().reverse(); }
     const n = [nx, ny, nz], noTile = [0, 0, -1];
     const base = this.count;
     for (const p of pts) this.vert(p[0], p[1], p[2], n, 0, 0, c, noTile);
     for (let k = 1; k < pts.length - 1; k++) this.idx.push(base, base + k, base + k + 1);
   }
+  // Pan de toit plan (polygone convexe) : coordonnees de motif en metres, u le long des rangs, v dans la pente ;
+  // tileInfo = [motif (1 tuiles, 2 ardoises, 3 zinc, 4 gravillons), 0, -2] lu par le shader.
+  roofPoly(pts, c, kind, cx = 0, cz = 0, steep = c) {
+    const [a, b, d] = pts;
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const L = Math.hypot(nx, ny, nz);
+    if (L < 1e-6) return;
+    nx /= L; ny /= L; nz /= L;
+    if (Math.abs(ny) < 0.25) { this.face(pts, steep, cx, cz); return; } // quasi vertical : mur de cour (couleur du mur)
+    if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; pts = pts.slice().reverse(); }
+    let k = kind, sx = 0, sz = 1;
+    const h = Math.hypot(nx, nz);
+    if (ny > 0.97 || h < 1e-4) k = 4; else { sx = nx / h; sz = nz / h; } // (sx, sz) : sens de la pente (vers le bas)
+    const t = [k, 0, -2], n = [nx, ny, nz], base = this.count;
+    for (const p of pts) {
+      const u = k === 4 ? p[0] : p[0] * -sz + p[2] * sx;
+      const v = k === 4 ? p[2] : (p[0] * sx + p[2] * sz) / ny;
+      this.vert(p[0], p[1], p[2], n, u, v, c, t);
+    }
+    for (let i = 1; i < pts.length - 1; i++) this.idx.push(base, base + i, base + i + 1);
+  }
+  roofTri(p, q, r, c, kind, cx, cz, steep) { this.roofPoly([p, q, r], c, kind, cx, cz, steep); }
+
   capPolygon(ring, y, c) {
     const contour = ring.map(([x, z]) => new THREE.Vector2(x, z));
     let tris;
     try { tris = THREE.ShapeUtils.triangulateShape(contour, []); } catch (e) { return; }
-    const base = this.count, n = [0, 1, 0], noTile = [0, 0, -1];
-    for (const [x, z] of ring) this.vert(x, y, z, n, 0, 0, c, noTile);
+    const base = this.count, n = [0, 1, 0], noTile = [4, 0, -2]; // terrasse : gravillons
+    for (const [x, z] of ring) this.vert(x, y, z, n, x, z, c, noTile);
     const p = this.pos;
     for (const [a, b, d] of tris) {
       const ia = base + a, ib = base + b, id = base + d;
@@ -359,6 +401,7 @@ export function addBuilding(b, rec) {
   const { ring, h, style, seed } = rec;
   const levels = style === CHURCH ? Math.max(1, Math.round(h / 9)) : Math.max(1, rec.levels);
   const floorH = h / levels;
+  const y0 = rec.base || 0;
   const groundRow = rec.shop ? 2 : 1;
   const wall = rec.tint;
   const n = ring.length;
@@ -372,15 +415,38 @@ export function addBuilding(b, rec) {
     const bays = Math.max(1, Math.round(len / BAY[style]));
     const blank = len < 1.6;
     const t = blank ? [0, 0, -1] : [style, groundRow, seed + i * 7];
-    const a0 = b.vert(ax, 0, az, nrm, 0, 0, wall, t), b0 = b.vert(bx, 0, bz, nrm, bays, 0, wall, t);
-    const b1 = b.vert(bx, h, bz, nrm, bays, levels, wall, t), a1 = b.vert(ax, h, az, nrm, 0, levels, wall, t);
+    // pied enterre de 1 m : sur un terrain en pente le mur descend jusqu'au point le plus bas
+    const a0 = b.vert(ax, y0 - 1, az, nrm, 0, -1 / floorH, wall, t), b0 = b.vert(bx, y0 - 1, bz, nrm, bays, -1 / floorH, wall, t);
+    const b1 = b.vert(bx, y0 + h, bz, nrm, bays, levels, wall, t), a1 = b.vert(ax, y0 + h, az, nrm, 0, levels, wall, t);
     b.idx.push(a0, a1, b1, a0, b1, b0);
   }
+  const t0 = b.idx.length;
   roof(b, rec, rect, gable);
+  return surfaceOf(b, t0, b.idx.length);
+}
+
+// Hauteur du dessus des triangles idx[t0..t1) sous un point (null si aucun ne le couvre).
+function surfaceOf(b, t0, t1) {
+  return (x, z) => {
+    let best = null;
+    const P = b.pos, I = b.idx;
+    for (let k = t0; k + 2 < t1; k += 3) {
+      const a = 3 * I[k], q = 3 * I[k + 1], r = 3 * I[k + 2];
+      const d = (P[q + 2] - P[r + 2]) * (P[a] - P[r]) + (P[r] - P[q]) * (P[a + 2] - P[r + 2]);
+      if (Math.abs(d) < 1e-9) continue;
+      const l1 = ((P[q + 2] - P[r + 2]) * (x - P[r]) + (P[r] - P[q]) * (z - P[r + 2])) / d;
+      const l2 = ((P[r + 2] - P[a + 2]) * (x - P[r]) + (P[a] - P[r]) * (z - P[r + 2])) / d;
+      if (l1 < -0.02 || l2 < -0.02 || l1 + l2 > 1.02) continue;
+      const y = l1 * P[a + 1] + l2 * P[q + 1] + (1 - l1 - l2) * P[r + 1];
+      if (best === null || y > best) best = y;
+    }
+    return best;
+  };
 }
 
 function roof(b, rec, rect, gable) {
-  const { ring, h, hr } = rec;
+  const { ring, hr } = rec;
+  const h = rec.h + (rec.base || 0);
   const c = rec.roof;
   if (hr < 1.2) { // terrasse : dalle et petit acrotere
     b.capPolygon(ring, h, c);
@@ -402,15 +468,15 @@ function roof(b, rec, rect, gable) {
       r0 = [m0[0] + ux * k, m0[1] + uz * k]; r1 = [m1[0] - ux * k, m1[1] - uz * k];
     }
     const P = (p, y) => [p[0], y, p[1]];
-    b.face([P(A[0], y0), P(A[1], y0), P(r1, yt), P(r0, yt)], c);   // long pan
-    b.face([P(A[2], y0), P(A[3], y0), P(r0, yt), P(r1, yt)], c);   // long pan oppose
+    b.roofPoly([P(A[0], y0), P(A[1], y0), P(r1, yt), P(r0, yt)], c, rec.roofKind);   // long pan
+    b.roofPoly([P(A[2], y0), P(A[3], y0), P(r0, yt), P(r1, yt)], c, rec.roofKind);   // long pan oppose
     if (gable) { // pignons maconnes, couleur du mur
       const cx = (m0[0] + m1[0]) / 2, cz = (m0[1] + m1[1]) / 2;
       b.face([P(A[3], y0), P(A[0], y0), P(r0, yt)], rec.tint, cx, cz);
       b.face([P(A[1], y0), P(A[2], y0), P(r1, yt)], rec.tint, cx, cz);
     } else {
-      b.face([P(A[3], y0), P(A[0], y0), P(r0, yt)], c);
-      b.face([P(A[1], y0), P(A[2], y0), P(r1, yt)], c);
+      b.roofPoly([P(A[3], y0), P(A[0], y0), P(r0, yt)], c, rec.roofKind);
+      b.roofPoly([P(A[1], y0), P(A[2], y0), P(r1, yt)], c, rec.roofKind);
     }
     return;
   }
@@ -432,9 +498,138 @@ function roof(b, rec, rect, gable) {
   const yt = y0 + rise;
   for (let i = 0; i < ring.length; i++) {
     const j = (i + 1) % ring.length;
-    b.face([[ring[i][0], y0, ring[i][1]], [ring[j][0], y0, ring[j][1]], [inner[j][0], yt, inner[j][1]], [inner[i][0], yt, inner[i][1]]], c);
+    b.roofPoly([[ring[i][0], y0, ring[i][1]], [ring[j][0], y0, ring[j][1]], [inner[j][0], yt, inner[j][1]], [inner[i][0], yt, inner[i][1]]], c, rec.roofKind);
   }
   b.capPolygon(inner, yt, c);
+}
+
+// --- Toits LiDAR (tools/build_roofs.py) : le long de la O1, chaque toit epouse la surface mesuree par l'IGN --
+// Enregistrement : [indice, nb, (x, z, y) x nb, ni, (x, z, y) x ni, nt, (a, b, c) x nt, nc, (x, z, cote, sommet) x nc]
+export function parseRoofs(data) {
+  const map = new Map();
+  for (const r of data.roofs || []) {
+    let k = 0;
+    const idx = r[k++], b = data.buildings[idx];
+    if (!b) continue;
+    const ox = b[6], oz = b[7];
+    const pts3 = (n) => {
+      const out = [];
+      for (let i = 0; i < n; i++, k += 3) out.push([r[k] + ox, r[k + 1] + oz, r[k + 2] / 100]); // x, z en dm entiers
+      return out;
+    };
+    const bnd = pts3(r[k++]);
+    const inner = pts3(r[k++]).map(([x, z, y]) => [x / 10, z / 10, y]);
+    const nt = r[k++];
+    const tris = r.slice(k, k + 3 * nt);
+    k += 3 * nt;
+    const chim = [];
+    for (let i = 0, nc = r[k++]; i < nc; i++, k += 5) chim.push([(r[k] + ox) / 10, (r[k + 1] + oz) / 10, r[k + 2] / 10, r[k + 3] / 100, r[k + 4] / 10]);
+    map.set(idx, { bnd, inner, tris, chim });
+  }
+  return map;
+}
+
+// Meme decoupage que tools/build_roofs.py (arithmetique entiere en dm : memes indices de triangles).
+function segCount(dx, dz) {
+  const L2 = dx * dx + dz * dz;
+  let m = Math.max(1, Math.ceil(Math.sqrt(L2) / 30));
+  while (m > 1 && (m - 1) * (m - 1) * 900 >= L2) m--;
+  while (m * m * 900 < L2) m++;
+  return m;
+}
+
+const CHIMNEY = { brick: new THREE.Color('#8d5b47'), stone: new THREE.Color('#c4baa6'), cap: new THREE.Color('#4a4743') };
+
+export function addLidarBuilding(b, rec, L) {
+  const y0 = rec.base || 0, style = rec.style;
+  const levels = Math.max(1, rec.levels), floorH = rec.h / levels;
+  const groundRow = rec.shop ? 2 : 1, wall = rec.tint;
+  const bnd = L.bnd.map(([x, z, y]) => [x, z, Math.max(y, y0 + 2.2)]);
+  const n = bnd.length;
+  let area = 0, cx = 0, cz = 0, longest = 0, ax0 = 1, az0 = 0;
+  for (let i = 0; i < n; i++) {
+    const a = bnd[i], c = bnd[(i + 1) % n];
+    area += a[0] * c[1] - c[0] * a[1];
+    cx += a[0] / 10; cz += a[1] / 10;
+    const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+    if (len > longest) { longest = len; ax0 = (c[0] - a[0]) / len; az0 = (c[1] - a[1]) / len; }
+  }
+  cx /= n; cz /= n;
+  const sgn = area >= 0 ? 1 : -1;
+  // Murs : du pied (1 m sous le sol) jusqu'a l'egout mesure, point par point
+  for (let i = 0; i < n; i++) {
+    const [ax, az, ay] = bnd[i], [bx, bz, by] = bnd[(i + 1) % n];
+    const len = Math.hypot(bx - ax, bz - az) / 10;
+    if (len < 0.05) continue;
+    const nrm = [(sgn * (bz - az)) / 10 / len, 0, (-sgn * (bx - ax)) / 10 / len];
+    const bays = Math.max(1, Math.round(len / BAY[style]));
+    const t = len < 1.6 ? [0, 0, -1] : [style, groundRow, rec.seed + i * 7];
+    const a0 = b.vert(ax / 10, y0 - 1, az / 10, nrm, 0, -1 / floorH, wall, t), b0 = b.vert(bx / 10, y0 - 1, bz / 10, nrm, bays, -1 / floorH, wall, t);
+    const b1 = b.vert(bx / 10, by, bz / 10, nrm, bays, (by - y0) / floorH, wall, t), a1 = b.vert(ax / 10, ay, az / 10, nrm, 0, (ay - y0) / floorH, wall, t);
+    if (sgn > 0) b.idx.push(a0, a1, b1, a0, b1, b0); else b.idx.push(a0, b1, a1, a0, b0, b1);
+  }
+  // Corniche sous l'egout (immeubles de pierre, de brique ou de crepi) : un bandeau saillant qui accroche la lumiere
+  if (style === STONE || style === BRICK || style === RENDER) {
+    const cc = tmpC.copy(wall).multiplyScalar(style === BRICK ? 1.12 : 1.04).clone();
+    for (let i = 0; i < n; i++) {
+      const [ax, az, ay] = bnd[i], [bx, bz, by] = bnd[(i + 1) % n];
+      const len = Math.hypot(bx - ax, bz - az) / 10;
+      if (len < 1.5 || Math.min(ay, by) - y0 < 4) continue;
+      const ox = ((sgn * (bz - az)) / 10 / len) * 0.25, oz = ((-sgn * (bx - ax)) / 10 / len) * 0.25;
+      const A = [ax / 10, az / 10], B = [bx / 10, bz / 10];
+      const top = [[A[0] + ox, ay - 0.05, A[1] + oz], [B[0] + ox, by - 0.05, B[1] + oz]];
+      const bot = [[A[0] + ox, ay - 0.42, A[1] + oz], [B[0] + ox, by - 0.42, B[1] + oz]];
+      b.face([bot[0], bot[1], top[1], top[0]], cc, cx, cz);                                      // face avant
+      b.face([[A[0], ay - 0.42, A[1]], [B[0], by - 0.42, B[1]], bot[1], bot[0]], tmpC.copy(cc).multiplyScalar(0.7).clone(), cx, cz, true); // sous-face
+    }
+  }
+  // Toit : contour densifie tous les 3 m (hauteurs interpolees) + points interieurs, triangles du TIN
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = bnd[i], c = bnd[(i + 1) % n], m = segCount(c[0] - a[0], c[1] - a[1]);
+    for (let j = 0; j < m; j++) {
+      const t = j / m;
+      pts.push([(a[0] + (c[0] - a[0]) * t) / 10, a[2] + (c[2] - a[2]) * t, (a[1] + (c[1] - a[1]) * t) / 10]);
+    }
+  }
+  for (const [x, z, y] of L.inner) pts.push([x, Math.max(y, y0 + 0.3), z]);
+  const tr = L.tris, t0 = b.idx.length;
+  for (let k = 0; k + 2 < tr.length; k += 3) {
+    const p = pts[tr[k]], q = pts[tr[k + 1]], r = pts[tr[k + 2]];
+    if (p && q && r) b.roofTri(p, q, r, rec.roof, rec.roofKind, cx, cz, wall);
+  }
+  addChimneys(b, rec, L.chim, surfaceOf(b, t0, b.idx.length), [ax0, az0]);
+}
+
+// Cheminees relevees au LiDAR : souche maconnee et chapeau sombre, alignees sur le grand cote du batiment.
+// Posees sur le toit du jeu (releve ou dessine) avec la saillie mesuree : jamais de souche qui flotte.
+export function addChimneys(b, rec, chim, roofAt = null, axis = null) {
+  if (!chim.length) return;
+  let [ax0, az0] = axis || [1, 0];
+  if (!axis) {
+    let longest = 0;
+    const r = rec.ring;
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i], c = r[(i + 1) % r.length], len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+      if (len > longest) { longest = len; ax0 = (c[0] - a[0]) / len; az0 = (c[1] - a[1]) / len; }
+    }
+  }
+  const cc = rec.style === BRICK || rec.style === ANNEXE ? CHIMNEY.brick : CHIMNEY.stone;
+  const eave = (rec.base || 0) + rec.h;
+  for (const [x, z, size, measured, prot] of chim) {
+    const hs = size / 2, ux = ax0 * hs, uz = az0 * hs, vx = -az0 * hs, vz = ax0 * hs;
+    const c4 = [[x - ux - vx, z - uz - vz], [x + ux - vx, z + uz - vz], [x + ux + vx, z + uz + vz], [x - ux + vx, z - uz + vz]];
+    if (prot > 3) continue; // plus haut qu'une souche : antenne, branche
+    // la souche part du pan qui la porte (toit releve ou dessine)
+    const y = roofAt ? roofAt(x, z) : eave;
+    if (y === null || measured - prot < Math.min(y, eave) - 1.5) continue; // objet au fond d'une cour : pas une cheminee
+    const top = y + Math.min(prot, 1.5), yb = y - 0.6;
+    for (let i = 0; i < 4; i++) {
+      const [px, pz] = c4[i], [qx, qz] = c4[(i + 1) % 4];
+      b.face([[px, yb, pz], [qx, yb, qz], [qx, top, qz], [px, top, pz]], cc, x, z);
+    }
+    b.face(c4.map(([px, pz]) => [px, top + 0.02, pz]), CHIMNEY.cap);
+  }
 }
 
 // Teinte du mur et couleur du toit a partir de l'enregistrement de city.json
@@ -445,5 +640,9 @@ export function prepare(raw, ring, idx) {
   const tint = tmpC.set(pal[Math.floor(s * pal.length)]).clone().multiplyScalar(0.93 + hash(idx + 0.5) * 0.1);
   const roof = raw[5] >= 0 ? new THREE.Color(raw[5]) : new THREE.Color(ROOF_DEFAULT[style]);
   roof.multiplyScalar(0.92 + hash(idx + 0.7) * 0.14);
-  return { ring, h: raw[1] / 10, hr: raw[2] / 10, levels: raw[3], style, shop: (raw[4] & 16) !== 0, tint, roof, seed: Math.floor(s * 997) };
+  // motif du toit d'apres sa couleur sur la photo : rouge-orange = tuiles, gris sombre = ardoise, sinon zinc
+  const hex = raw[5] >= 0 ? raw[5] : parseInt(ROOF_DEFAULT[style].slice(1), 16);
+  const R = (hex >> 16) & 255, G = (hex >> 8) & 255, B = hex & 255;
+  const roofKind = R > G + 16 && R > B + 24 ? 1 : R + G + B < 300 && B >= R - 6 ? 2 : 3;
+  return { ring, h: raw[1] / 10, hr: raw[2] / 10, levels: raw[3], style, shop: (raw[4] & 16) !== 0, tint, roof, roofKind, seed: Math.floor(s * 997) };
 }

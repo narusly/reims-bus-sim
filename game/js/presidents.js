@@ -4,6 +4,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { mergeBoxes } from './models.js';
 import { rng } from './geo.js';
+import { heightAt } from './terrain.js';
 
 const LINE = { m: 'Je suis perdu dans la banlieue', f: 'Je suis perdue dans la banlieue' };
 const SUITS = ['#1f2a44', '#2b2f36', '#22304f', '#33363d', '#1c2333'];
@@ -137,7 +138,7 @@ export function buildPresidents(scene, network, audio) {
   const npcs = CAST.map((c, i) => {
     const p = makePresident(c, r, c.f ? tex.f : tex.m);
     const [x, z] = spot();
-    p.group.position.set(x, 0.05, z);
+    p.group.position.set(x, heightAt(x, z) + 0.05, z);
     p.yaw = r() * Math.PI * 2;
     p.group.rotation.y = p.yaw;
     scene.add(p.group);
@@ -195,7 +196,7 @@ export function buildPresidents(scene, network, audio) {
             p.armL.rotation.x = -sw * 0.7; p.armR.rotation.x = sw * 0.4; // la mallette balance moins
           }
         }
-        p.group.position.set(p.x, 0.05, p.z);
+        p.group.position.set(p.x, heightAt(p.x, p.z) + 0.05, p.z);
         p.group.rotation.y = p.yaw;
       }
     },

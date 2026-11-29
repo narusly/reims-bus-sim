@@ -194,8 +194,10 @@ export function placeTram(tram, path, sHead) {
   let s = sHead;
   for (const m of tram.modules) {
     const a = path.at(s), b = path.at(s - TRAM.modLen);
-    m.position.set((a.x + b.x) / 2, 0.17, (a.z + b.z) / 2);
-    m.rotation.set(0, Math.atan2(a.x - b.x, a.z - b.z), 0);
+    const ya = path.yAt ? path.yAt(s) : 0, yb = path.yAt ? path.yAt(s - TRAM.modLen) : 0; // profil en long (terrain.js)
+    m.position.set((a.x + b.x) / 2, (ya + yb) / 2 + 0.17, (a.z + b.z) / 2);
+    m.rotation.order = 'YXZ';
+    m.rotation.set(-Math.atan2(ya - yb, TRAM.modLen), Math.atan2(a.x - b.x, a.z - b.z), 0);
     s -= TRAM.modLen + TRAM.gap;
   }
 }

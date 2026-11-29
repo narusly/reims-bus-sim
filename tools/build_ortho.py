@@ -4,26 +4,31 @@
 
 1. Telecharge les dalles BD ORTHO (20 cm, WMTS de la Geoplateforme IGN, sans cle) dans un couloir
    autour des traces GTFS de la O1 (cache dans data/raw/ign/ortho).
-2. Les recadre en carres de 100 m alignes sur le repere du jeu : game/data/ortho/o_I_J.jpg (512 px)
-   + game/data/ortho/index.json.
+2. Les recadre en carres de 96 m (12 cases de la grille du relief, tools/build_terrain.py) alignes sur le
+   repere du jeu : game/data/ortho/o_I_J.jpg (512 px) + game/data/ortho/index.json.
 3. Repere les houppiers d'arbres (vert sombre et texture) : game/data/ortho/trees.json.
-4. Releve la couleur des toits sur la photo et la reporte dans game/data/city.json (a relancer apres
+4. Efface les voitures (en circulation ou garees) : la chaussee (largeur OSM) et les parkings sont repaves avec
+   un enrobe propre de la teinte locale de la photo (les grandes ombres restent) ; seuls les marquages au sol
+   (traits clairs etroits) sont repris de la photo.
+5. Releve la couleur des toits sur la photo et la reporte dans game/data/city.json (a relancer apres
    build_city.py).
 
-Photographies (c) IGN, BD ORTHO, licence ouverte Etalab 2.0.
+Photographies (c) IGN, BD ORTHO, licence ouverte Etalab 2.0 ; rues et parkings (c) contributeurs OpenStreetMap.
 """
 import json
 import math
 import os
 import subprocess
 import sys
+import warnings
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
+from numpy.lib.stride_tricks import sliding_window_view
 
 Z = 19                  # niveau WMTS (~0.195 m/px a Reims)
-CHUNK, RES = 100.0, 512  # carres de 100 m, 512 px
+CHUNK, RES = 96.0, 512   # carres de 96 m (12 cases de 8 m du relief), 512 px
 RADIUS = 48.0           # demi-largeur du couloir photo (m)
 WMTS = ("https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS"
         "&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg")
@@ -136,6 +141,170 @@ def detect_trees(img, i, j):
     return [(round(x0 + cx * m_per_px, 1), round(z0 + cy * m_per_px, 1), round(min(rr, 6.5), 1)) for cx, cy, rr in out]
 
 
+# --- Chaussee sans voitures ------------------------------------------------------------------------------
+OVERPASS = ["https://maps.mail.ru/osm/tools/overpass/api/interpreter", "https://overpass-api.de/api/interpreter"]
+
+
+def fetch_parkings(chunks, inv, fwd, cache):
+    """Parkings a ciel ouvert (OSM amenity=parking) sur l'emprise des carres photo."""
+    path = os.path.join(cache, "parkings.json")
+    if not os.path.exists(path):
+        xs = [i * CHUNK for i, _ in chunks] + [(i + 1) * CHUNK for i, _ in chunks]
+        zs = [j * CHUNK for _, j in chunks] + [(j + 1) * CHUNK for _, j in chunks]
+        n, w = inv(min(xs), min(zs))
+        s, e = inv(max(xs), max(zs))
+        q = (f"[out:json][timeout:120][bbox:{s:.6f},{w:.6f},{n:.6f},{e:.6f}];"
+             'way["amenity"="parking"]["parking"!~"underground|multi-storey|rooftop"];out geom;')
+        for k in range(4):
+            r = subprocess.run(["curl", "-sS", "--fail", "-m", "180", "-A", "reims-bus-sim/0.1", "--data-urlencode",
+                                f"data={q}", "-o", path + ".part", OVERPASS[k % 2]])
+            if r.returncode == 0:
+                os.replace(path + ".part", path)
+                break
+        else:
+            print("parkings OSM indisponibles : seules les rues seront nettoyees")
+            return []
+    with open(path, encoding="utf-8") as f:
+        els = json.load(f)["elements"]
+    return [[fwd(p["lat"], p["lon"]) for p in el["geometry"]] for el in els if el.get("geometry") and len(el["geometry"]) >= 4]
+
+
+def chunk_masks(i, j, roads, parkings, bridges, buildings=(), rails=()):
+    """Masques du carre (i, j) : chaussee elargie (stationnement), axe de chaussee, parkings, dessous des ponts,
+    et ce qu'il ne faut jamais repeindre (toits, voies ferrees)."""
+    x0, z0, k = i * CHUNK, j * CHUNK, RES / CHUNK
+
+    def to_px(x, z):
+        return ((x - x0) * k, (z - z0) * k)
+
+    out = {}
+    for name, extra in (("road", 0.7), ("core", -1.0)):  # chaussee OSM + 70 cm de chaque cote
+        im = Image.new("L", (RES, RES), 0)
+        d = ImageDraw.Draw(im)
+        for w, pts in roads:
+            ww = max(1.5, w + 2 * extra) * k
+            px = [to_px(x, z) for x, z in pts]
+            d.line(px, fill=255, width=int(round(ww)), joint="curve")
+            for x, z in (px[0], px[-1]):
+                d.ellipse([x - ww / 2, z - ww / 2, x + ww / 2, z + ww / 2], fill=255)
+        out[name] = np.asarray(im) > 0
+    im = Image.new("L", (RES, RES), 0)
+    d = ImageDraw.Draw(im)
+    for poly in parkings:
+        d.polygon([to_px(x, z) for x, z in poly], fill=255)
+    out["park"] = np.asarray(im) > 0
+    im = Image.new("L", (RES, RES), 0)
+    d = ImageDraw.Draw(im)
+    for w, pts in bridges:
+        d.line([to_px(x, z) for x, z in pts], fill=255, width=int(round((w + 1.5) * k)))
+    out["bridge"] = (np.asarray(im) > 0) & out["road"]
+    im = Image.new("L", (RES, RES), 0)
+    d = ImageDraw.Draw(im)
+    for poly in buildings:
+        d.polygon([to_px(x, z) for x, z in poly], fill=255)
+    for pts in rails:
+        d.line([to_px(x, z) for x, z in pts], fill=255, width=int(round(5.0 * k)))
+    out["keep"] = (np.asarray(im) > 0) & ~out["bridge"]
+    return out
+
+
+def _nanmedian(v, axis):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        return np.nanmedian(v, axis=axis)
+
+
+def masked_block_median(a, mask, blk=4):
+    """Mediane par blocs de blk x blk pixels, en ne gardant que les pixels du masque (NaN si trop peu)."""
+    H = a.shape[0] // blk
+    v = np.where(mask[..., None], a, np.nan).reshape(H, blk, H, blk, 3).transpose(0, 2, 1, 3, 4).reshape(H, H, blk * blk, 3)
+    cnt = mask.reshape(H, blk, H, blk).sum(axis=(1, 3))
+    med = _nanmedian(v, 2)
+    med[cnt < blk * blk // 4] = np.nan
+    return med
+
+
+def window_median(blocks, r):
+    """Mediane glissante (fenetre de (2r+1)^2 blocs) qui ignore les NaN."""
+    pad = np.pad(blocks, ((r, r), (r, r), (0, 0)), constant_values=np.nan)
+    win = sliding_window_view(pad, (2 * r + 1, 2 * r + 1), axis=(0, 1))  # (H, H, 3, w, w)
+    return _nanmedian(win.reshape(*win.shape[:3], -1), 3)
+
+
+def fill_nan_nearest(b):
+    bad = np.isnan(b[..., 0])
+    if bad.all():
+        return None
+    if bad.any():
+        idx = ndimage.distance_transform_edt(bad, return_distances=False, return_indices=True)
+        b = b[idx[0], idx[1]]
+    return b
+
+
+def upsample(b, blk=4):
+    """Blocs -> pixels, interpolation bilineaire entre les centres de blocs."""
+    H = b.shape[0]
+    y = (np.arange(H * blk) + 0.5) / blk - 0.5
+    y0 = np.clip(np.floor(y).astype(int), 0, H - 1)
+    y1 = np.clip(y0 + 1, 0, H - 1)
+    t = np.clip(y - np.floor(y), 0, 1)
+    rows = b[y0] * (1 - t)[:, None, None] + b[y1] * t[:, None, None]
+    return rows[:, y0] * (1 - t)[None, :, None] + rows[:, y1] * t[None, :, None]
+
+
+LUMA = np.array([0.3, 0.59, 0.11], np.float32)
+DISK4 = np.hypot(*np.mgrid[-2:3, -2:3]) <= 1.6   # ~4 px (75 cm) : un marquage est plus etroit, une voiture plus large
+
+
+def clean_cars(img, m, seed):
+    """Chaussee et parkings sans voitures : on repave avec un enrobe propre (teinte locale de la photo, qui garde
+    les grandes ombres des facades) et on ne reprend de la photo que les marquages au sol. Renvoie (image, pixels)."""
+    a = np.asarray(img).astype(np.float32)
+    area = (m["road"] | m["park"]) & ~m["keep"]
+    if area.sum() < 400:
+        return img, 0
+    lum = a @ LUMA
+    sat = a.max(axis=2) - a.min(axis=2)
+    # Marquages a garder : traits clairs etroits (moins de ~75 cm de large), blancs ou jaunes
+    tophat = lum - ndimage.grey_opening(lum, footprint=DISK4)
+    paint = (tophat > 22) & area & ((sat < 40) | ((a[..., 0] > a[..., 2] + 30) & (a[..., 1] > a[..., 2] + 15)))
+    # un marquage est long (trait, bande de passage pieton, fleche) ; un reflet de carrosserie est court
+    lab, n = ndimage.label(ndimage.binary_dilation(paint, iterations=1))
+    if n:
+        keep = np.zeros(n + 1, bool)
+        for k, sl in enumerate(ndimage.find_objects(lab), start=1):
+            if sl is not None and max(sl[0].stop - sl[0].start, sl[1].stop - sl[1].start) >= 9:  # ~1,7 m
+                keep[k] = True
+        paint &= keep[lab]
+    road = m["road"] & area & ~m["bridge"]
+    # Pixels d'enrobe plausibles : gris, ni voiture claire ni tache tres sombre (les ombres restent)
+    asph = road & ~paint & (sat < 35) & (lum > 25)
+    if asph.sum() > 200:
+        ref = np.median(a[asph], axis=0)
+        asph &= lum < ref @ LUMA + 30
+    elif road.sum() > 50:
+        ref = np.median(a[road], axis=0)
+    else:
+        ref = np.median(a.reshape(-1, 3), axis=0)
+    bg = fill_nan_nearest(window_median(masked_block_median(a, asph), 6))
+    if bg is None:
+        bg = np.broadcast_to(ref, (RES // 4, RES // 4, 3)).copy()
+    for ch in range(3):  # pas de marbrures : variations lentes seulement (ombres portees, usure)
+        bg[..., ch] = ndimage.gaussian_filter(bg[..., ch], 2.0, mode="nearest")
+    B = upsample(bg)
+    B[m["park"] & ~m["road"]] = ref  # parkings : voitures et ombre d'arbres dominent, enrobe des rues voisines
+    rng = np.random.default_rng(abs(seed))
+    grain = ndimage.gaussian_filter(rng.normal(0, 1, (RES, RES)).astype(np.float32), 1.1)
+    grain *= 2.6 / (grain.std() + 1e-6)
+    new = B + grain[..., None]
+    pm = ndimage.gaussian_filter(ndimage.binary_dilation(paint, iterations=1).astype(np.float32), 0.6)[..., None]
+    new = new * (1 - pm) + a * pm
+    w = np.minimum(1.0, ndimage.gaussian_filter(area.astype(np.float32), 1.2) * 1.6)
+    w = np.where(area, np.maximum(w, 0.9), w * 0.8)[..., None]  # bord fondu sur ~40 cm
+    out = a * (1 - w) + new * w
+    return Image.fromarray(np.clip(out, 0, 255).astype(np.uint8)), int(area.sum())
+
+
 def roof_colors(city_path, chunks, out_dir):
     """Couleur mediane des toits sur la photo (zone interieure, sans les ombres)."""
     with open(city_path, encoding="utf-8") as f:
@@ -189,31 +358,76 @@ def roof_colors(city_path, chunks, out_dir):
     print(f"couleur de toit relevee sur la photo pour {done} batiments")
 
 
-def main(net_path, cache, data_dir):
+def load_ways(data_dir):
+    """Rues carrossables (city.json) et ponts (terrain.json) : (largeur, [(x, z)...]) en metres."""
+    with open(os.path.join(data_dir, "city.json"), encoding="utf-8") as f:
+        city = json.load(f)
+    roads = [(r[1] / 10, [(r[i] / 10, r[i + 1] / 10) for i in range(2, len(r) - 1, 2)]) for r in city["roads"] if r[0] != 1]
+    off = 6 if city.get("version", 1) >= 2 else 2
+    buildings = [(0, [(b[i] / 10, b[i + 1] / 10) for i in range(off, len(b) - 1, 2)]) for b in city["buildings"] if b[0] in (0, 6)]
+    rails = [(0, [(r[i] / 10, r[i + 1] / 10) for i in range(0, len(r) - 1, 2)]) for r in city["rails"]]
+    bridges = []
+    tpath = os.path.join(data_dir, "terrain.json")
+    if os.path.exists(tpath):
+        with open(tpath, encoding="utf-8") as f:
+            for b in json.load(f)["bridges"]:
+                bridges.append((b[1] / 10, [(b[i] / 10, b[i + 1] / 10) for i in range(4, len(b) - 1, 2)]))
+    return roads, bridges, buildings, rails
+
+
+def near_chunk(ways, i, j, pad=20.0):
+    x0, z0, x1, z1 = i * CHUNK - pad, j * CHUNK - pad, (i + 1) * CHUNK + pad, (j + 1) * CHUNK + pad
+    return [w for w in ways if any(x0 <= x <= x1 and z0 <= z <= z1 for x, z in w[1])
+            or any(min(a[0], b[0]) <= x1 and max(a[0], b[0]) >= x0 and min(a[1], b[1]) <= z1 and max(a[1], b[1]) >= z0
+                   for a, b in zip(w[1], w[1][1:]))]
+
+
+def main(net_path, cache, data_dir, only=None):
     with open(net_path, encoding="utf-8") as f:
         net = json.load(f)
     fwd, inv = make_proj(net)
     pts = corridor_points(net)
     chunks = chunk_list(pts)
-    print(f"{len(chunks)} carres de 100 m le long de la O1")
+    print(f"{len(chunks)} carres de {CHUNK:g} m le long de la O1")
     tiles = set()
-    for i, j in chunks:
-        lat_a, lon_a = inv(i * CHUNK, j * CHUNK)
-        lat_b, lon_b = inv((i + 1) * CHUNK, (j + 1) * CHUNK)
-        (xa, ya), (xb, yb) = merc_px(lat_a, lon_a), merc_px(lat_b, lon_b)
-        for tx in range(int(min(xa, xb) // 256), int(max(xa, xb) // 256) + 1):
-            for ty in range(int(min(ya, yb) // 256), int(max(ya, yb) // 256) + 1):
+    for i, j in chunks:  # les 4 coins, comme chunk_image (sinon une dalle de bord peut manquer : carre noir)
+        px = [merc_px(*inv(x, z)) for x in (i * CHUNK, (i + 1) * CHUNK) for z in (j * CHUNK, (j + 1) * CHUNK)]
+        for tx in range(int(min(p[0] for p in px) // 256), int(max(p[0] for p in px) // 256) + 1):
+            for ty in range(int(min(p[1] for p in px) // 256), int(max(p[1] for p in px) // 256) + 1):
                 tiles.add((tx, ty))
     fetch(sorted(tiles), cache)
     out_dir = os.path.join(data_dir, "ortho")
     os.makedirs(out_dir, exist_ok=True)
-    trees = []
+    roads, bridges, buildings, rails = load_ways(data_dir)
+    parkings = fetch_parkings(chunks, inv, fwd, os.path.join(cache, "..", "..", "osm"))
+    parkings = [(0, p) for p in parkings]
+    print(f"{len(roads)} rues, {len(parkings)} parkings, {len(bridges)} ponts pour le nettoyage des voitures")
+    if only:  # essai sur quelques carres : python ... "i,j;i,j" -> images avant/apres dans data/raw/ortho_test
+        test_dir = os.path.join(cache, "..", "..", "ortho_test")
+        os.makedirs(test_dir, exist_ok=True)
+        for key in only.split(";"):
+            i, j = map(int, key.split(","))
+            img = chunk_image(i, j, inv, cache)
+            m = chunk_masks(i, j, near_chunk(roads, i, j), [p for _, p in near_chunk(parkings, i, j)], near_chunk(bridges, i, j),
+                            [p for _, p in near_chunk(buildings, i, j, 2)], [p for _, p in near_chunk(rails, i, j)])
+            out, n = clean_cars(img, m, i * 7919 + j)
+            both = Image.new("RGB", (RES * 2, RES))
+            both.paste(img, (0, 0)); both.paste(out, (RES, 0))
+            both.save(os.path.join(test_dir, f"t_{i}_{j}.jpg"), quality=90)
+            print(f"  {i},{j} : {n * (CHUNK / RES) ** 2:.0f} m2 repaves")
+        return
+    trees, painted = [], 0
     for k, (i, j) in enumerate(chunks):
         img = chunk_image(i, j, inv, cache)
+        trees += detect_trees(img, i, j)  # sur la photo d'origine (les houppiers au-dessus des rues comptent)
+        m = chunk_masks(i, j, near_chunk(roads, i, j), [p for _, p in near_chunk(parkings, i, j)], near_chunk(bridges, i, j),
+                        [p for _, p in near_chunk(buildings, i, j, 2)], [p for _, p in near_chunk(rails, i, j)])
+        img, n = clean_cars(img, m, i * 7919 + j)
+        painted += n
         img.save(os.path.join(out_dir, f"o_{i}_{j}.jpg"), quality=82, optimize=True)
-        trees += detect_trees(img, i, j)
         if (k + 1) % 25 == 0:
             print(f"  {k + 1}/{len(chunks)} carres")
+    print(f"chaussee et parkings repaves sans voitures : {painted * (CHUNK / RES) ** 2 / 1e4:.1f} ha")
     with open(os.path.join(out_dir, "index.json"), "w", encoding="utf-8") as f:
         json.dump({"attribution": "Photographies (c) IGN BD ORTHO, licence ouverte Etalab 2.0", "size": CHUNK,
                    "res": RES, "radius": RADIUS, "chunks": chunks}, f, separators=(",", ":"))
@@ -224,6 +438,6 @@ def main(net_path, cache, data_dir):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
+    if len(sys.argv) not in (4, 5):
         sys.exit(__doc__)
     main(*sys.argv[1:])

@@ -1,6 +1,6 @@
 # Reims Bus Simulator
 
-Simulateur de conduite 3D du réseau **Grand Reims Mobilités**, dans le navigateur. On conduit la **ligne O1** (Danemark ↔ Moulin de la Housse) ou le **tram A/B**. Les arrêts et horaires viennent du flux GTFS officiel. Les bâtiments viennent de la BD TOPO de l'IGN (vraies hauteurs, étages, matériaux, forme des toits), les rues et les parcs d'OpenStreetMap. Le long de la O1, le sol est la photo aérienne de l'IGN.
+Simulateur de conduite 3D du réseau **Grand Reims Mobilités**, dans le navigateur. On conduit la **ligne O1** (Danemark ↔ Moulin de la Housse) ou le **tram A/B**. Les arrêts et horaires viennent du flux GTFS officiel. Les bâtiments viennent de la BD TOPO de l'IGN (vraies hauteurs, étages, matériaux, forme des toits), les rues et les parcs d'OpenStreetMap, le relief du LiDAR HD de l'IGN. Le long de la O1, le sol est la photo aérienne de l'IGN, débarrassée des voitures, et les toits et cheminées suivent les relevés LiDAR.
 
 > Jeu non officiel, sans lien avec Grand Reims Mobilités ni Transdev.
 
@@ -55,8 +55,14 @@ Trois niveaux dans le menu : **Basse** (PC lents, résolution réduite, moins d'
 ### Rendu réaliste
 
 - **Bâtiments IGN** : hauteur et nombre d'étages réels. Le style de façade est déduit du matériau des murs, de l'année de construction, de l'usage et de la hauteur : pierre des années 1920 (reconstruction), brique et pierre, crépi, béton des grands ensembles, mur-rideau, bardage industriel, annexe, église. Les rez-de-chaussée commerciaux ont des vitrines.
-- **Toits** : à deux pans (pignons) pour les maisons rectangulaires, à quatre pans, mansardés pour les plans complexes, ou en terrasse, selon la hauteur de toit mesurée par l'IGN. Leur couleur vient du matériau (tuile, ardoise, zinc) ou, le long de la O1, de la photo aérienne.
-- **Le long de la O1** : sol en photo aérienne IGN à 20 cm (marquages, passages piétons), fondue sur les bords du couloir et chargée autour de la caméra. Les arbres sont placés là où la photo en montre. Des lampadaires bordent la ligne.
+- **Relief** : modèle de terrain LiDAR HD de l'IGN au pas de 8 m. La O1 monte de 54 m entre Danemark et le Moulin de la Housse, dont 35 m après Saint-Timothée. Le bus penche dans les pentes, peine en montée et prend de l'élan en descente. Les ponts (OpenStreetMap) ont leur tablier : la O1 passe sous les voies ferrées avant la gare.
+- **Toits** : à deux pans (pignons) pour les maisons rectangulaires, à quatre pans, mansardés pour les plans complexes, ou en terrasse, selon la hauteur de toit mesurée par l'IGN. Leur couleur vient du matériau (tuile, ardoise, zinc) ou, le long de la O1, de la photo aérienne. Tuiles, ardoises, joints de zinc et gravillons sont dessinés par le shader.
+- **Le long de la O1** :
+  - Le sol est la photo aérienne IGN à 20 cm (marquages, passages piétons), fondue sur les bords du couloir et chargée autour de la caméra.
+  - Plus de voitures sur la chaussée ni sur les parkings : ils sont repavés avec un enrobé propre, de la teinte locale de la photo (les grandes ombres des façades restent). Seuls les marquages au sol (lignes, passages piétons, flèches) sont repris de la photo.
+  - Les 2 300 bâtiments à moins de 110 m de la ligne sont comparés au relevé LiDAR HD (50 cm). Quand une forme simple colle à la mesure (terrasse, deux pans, croupes, mansarde), environ 800 toits, le toit est reconstruit avec son orientation et ses hauteurs réelles. Les plus de 5 000 cheminées relevées sont posées une à une sur les toits.
+  - Les immeubles en pierre, en brique ou en crépi reconstruits ont une corniche sous l'égout.
+  - Les arbres sont placés là où la photo en montre. Des lampadaires bordent la ligne.
 - **La nuit**, chaque fenêtre s'allume ou non au hasard, et les vitrines restent éclairées.
 - Les façades passent par un seul matériau : un atlas de textures dessiné au chargement, lu par un petit ajout au shader Lambert de three.js. Les arbres sont regroupés par cases de 400 m pour que seules les cases visibles soient dessinées.
 
@@ -65,6 +71,7 @@ Trois niveaux dans le menu : **Basse** (PC lents, résolution réduite, moins d'
 - Arrêts, tracés et horaires : flux GTFS « Grand Reims Mobilités » sur [transport.data.gouv.fr](https://transport.data.gouv.fr), licence ouverte Etalab.
 - Bâtiments : BD TOPO © [IGN](https://geoservices.ign.fr/bdtopo), licence ouverte Etalab 2.0 (WFS de la Géoplateforme, sans clé).
 - Photo aérienne le long de la O1 : BD ORTHO © [IGN](https://geoservices.ign.fr/bdortho), licence ouverte Etalab 2.0 (WMTS de la Géoplateforme).
+- Relief et toits : LiDAR HD (modèles numériques de terrain et de surface) © [IGN](https://geoservices.ign.fr/lidarhd), licence ouverte Etalab 2.0 (WMS de la Géoplateforme).
 - Rues, parcs, arbres hors O1, voies ferrées, cathédrale et châteaux d'eau : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright), licence ODbL.
 - Moteur 3D : [three.js](https://threejs.org) r160 (MIT), fourni dans `game/vendor/`.
 - Jingles des annonces (`game/audio/jingles`) : extraits des annonces du tram Citura de 2018. Droits réservés à leurs titulaires, utilisés sans but commercial, et retirés sur simple demande.
@@ -82,9 +89,15 @@ python -I tools/build_network.py data/raw/gtfs game/data/network.json 2026-12-08
 # 2. Ville : rues OSM + bâtiments BD TOPO (tuiles d'1 km autour de la O1 et du tram, mises en cache)
 python -I tools/build_city.py game/data/network.json data/raw/osm game/data/city.json
 
-# 2 bis. Photo aérienne le long de la O1, arbres repérés sur la photo, couleur des toits
+# 2 bis. Relief LiDAR HD et ponts OSM (après build_city.py, qui fixe l'emprise)
+python -I tools/build_terrain.py game/data/network.json game/data/city.json data/raw game/data
+
+# 2 ter. Photo aérienne le long de la O1 sans voitures, arbres repérés sur la photo, couleur des toits
 #        (à relancer après build_city.py, qui réécrit les couleurs de toits)
 python -I tools/build_ortho.py game/data/network.json data/raw/ign/ortho game/data
+
+# 2 quater. Toits LiDAR le long de la O1 (après les trois précédents ; réécrit la clé "roofs" de city.json)
+python -I tools/build_roofs.py game/data/network.json game/data/city.json data/raw
 ```
 
 Avec `--osm-buildings`, `build_city.py` reprend les bâtiments OSM et leurs hauteurs estimées au lieu de la BD TOPO.
@@ -110,14 +123,17 @@ Les extraits (`game/audio/citura/`, `game/audio/voix/`) ne sont pas versionnés,
 ```
 tools/build_network.py   GTFS -> network.json (ligne O1, tram, horaires du jour)
 tools/build_city.py      Overpass/OSM + BD TOPO -> city.json (rues, sens uniques, bâtiments et styles)
-tools/build_ortho.py     BD ORTHO -> carrés de photo aérienne, arbres repérés, couleur des toits
+tools/build_terrain.py   LiDAR HD (terrain) + ponts OSM -> terrain.bin / terrain.json
+tools/build_ortho.py     BD ORTHO -> carrés de photo aérienne sans voitures, arbres repérés, couleur des toits
+tools/build_roofs.py     LiDAR HD (surface) -> formes de toits mesurées et cheminées le long de la O1
 tools/cut_citura.py      vidéo des annonces Citura -> jingles (publiés) + voix et manifeste (non versionnés)
 tools/serve.py           serveur local sans cache
 game/js/city.js          ville 3D : bâtiments fusionnés par blocs, rues, arbres instanciés par cases
-game/js/buildings.js     façades (atlas + shader), toits à pans ou terrasses, fenêtres allumées la nuit
-game/js/ortho.js         photo aérienne de la O1 chargée autour de la caméra
+game/js/buildings.js     façades (atlas + shader), toits à pans, terrasses ou LiDAR, motifs de toiture, fenêtres la nuit
+game/js/terrain.js       relief : hauteur du sol, tabliers des ponts, sol maillé chargé autour de la caméra
+game/js/ortho.js         photo aérienne de la O1, posée sur le relief, chargée autour de la caméra
 game/js/network.js       tracés recalés sur les rues OSM, abribus, voies et stations du tram, trams en circulation
-game/js/vehicles.js      physique du bus (modèle bicyclette, braquage ~49°, collisions) et du tram
+game/js/vehicles.js      physique du bus (modèle bicyclette, braquage ~49°, pente, collisions) et du tram
 game/js/mission.js       service voyageurs : arrêts, horaires, voyageurs, pénalités, note
 game/js/input.js         manette (API Gamepad, PS5) et clavier
 game/js/audio.js         sons synthétisés (diesel à boîte automatique, tram électrique), limiteur, annonces Citura ou synthèse
@@ -136,9 +152,9 @@ http://localhost:8765/?auto=bus&t=12:30&debug=1&sim=2400
 http://localhost:8765/?auto=tram&dir=0&t=12:30&debug=1&sim=3600
 ```
 
-Les deux services complets passent : 14 arrêts pour la O1, 21 stations pour le tram, sans accrochage.
+Les services complets passent sur le relief : la O1 dans les deux sens (14 et 15 arrêts) et le tram (21 stations), sans accrochage ni freinage brusque.
 
-En mode `debug`, le paramètre `shot=angle,distance,hauteur,cible[,x,z]` fixe la caméra autour du moulin, ou autour du point `x,z` s'il est donné (angle en degrés, 0 = est, 90 = sud ; cible = hauteur visée). `bulles=1` affiche en permanence les bulles des personnages du terminus :
+En mode `debug`, le paramètre `shot=angle,distance,hauteur,cible[,x,z]` fixe la caméra autour du moulin, ou autour du point `x,z` s'il est donné (angle en degrés, 0 = est, 90 = sud ; hauteurs au-dessus du sol ; cible = hauteur visée). `at=s` pose le véhicule à `s` mètres du début du tracé (le journal donne la position de chaque arrêt). `bulles=1` affiche en permanence les bulles des personnages du terminus :
 
 ```
 http://localhost:8765/?auto=bus&dir=1&t=12:30&debug=1&shot=191,20,14,17
@@ -152,6 +168,5 @@ http://localhost:8765/?auto=bus&dir=1&t=12:30&debug=1&bulles=1&shot=-75,11,2.2,1
 - Autres lignes (U1 à U8, etc.)
 - Géométrie des rails reprise d'OSM (`railway=tram`), plus fine que les tracés GTFS
 - Autres modèles détaillés (cathédrale, gare, Opéra)
-- Relief (RGE ALTI de l'IGN) : la colline du Moulin de la Housse
 - Photo aérienne sur le parcours du tram
 - Choix du jour (semaine, samedi, dimanche)

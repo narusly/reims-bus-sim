@@ -3,7 +3,8 @@ import * as THREE from '../vendor/three.module.js';
 import { GeoBuilder, ChunkedBuilder } from './builder.js';
 import { Grid, rng, signedArea, pointInPoly, offsetPts } from './geo.js';
 import { waterTower } from './landmarks.js';
-import { facadeMaterial, FacadeBuilder, addBuilding, prepare, insetRing } from './buildings.js';
+import { facadeMaterial, FacadeBuilder, addBuilding, addLidarBuilding, addChimneys, parseRoofs, prepare, insetRing } from './buildings.js';
+import { heightAt, terrainInfo, bridgeList } from './terrain.js';
 
 const C = (h) => new THREE.Color(h);
 
@@ -18,6 +19,7 @@ function cathedral(b, flat, wall, roof) {
   let cx = 0, cz = 0;
   for (let i = 0; i < n; i++) { cx += flat[2 * i]; cz += flat[2 * i + 1]; }
   cx /= n; cz /= n;
+  const y = heightAt(cx, cz) - 0.5; // pied de l'edifice
   let sxx = 0, szz = 0, sxz = 0;
   for (let i = 0; i < n; i++) {
     const dx = flat[2 * i] - cx, dz = flat[2 * i + 1] - cz;
@@ -28,17 +30,17 @@ function cathedral(b, flat, wall, roof) {
   if (ax > 0) { ax = -ax; az = -az; } // l'axe pointe vers l'ouest (facade)
   let maxL = -Infinity;
   for (let i = 0; i < n; i++) maxL = Math.max(maxL, (flat[2 * i] - cx) * ax + (flat[2 * i + 1] - cz) * az);
-  b.prism(flat, 0, 33, wall, false, roof);
+  b.prism(flat, y, y + 33.5, wall, false, roof);
   // toiture a deux pans approximee par un prisme plus etroit
   const rx = -az, rz = ax;
-  b.box(cx, 33, cz, maxL * 1.7, 9, 7, ax, az, roof);
+  b.box(cx, y + 33.5, cz, maxL * 1.7, 9, 7, ax, az, roof);
   for (const side of [-1, 1]) {
     const tx = cx + ax * (maxL - 7) + rx * side * 13, tz = cz + az * (maxL - 7) + rz * side * 13;
-    b.box(tx, 0, tz, 13, 13, 70, ax, az, wall);
-    b.box(tx, 70, tz, 9, 9, 11, ax, az, wall);
+    b.box(tx, y, tz, 13, 13, 70.5, ax, az, wall);
+    b.box(tx, y + 70.5, tz, 9, 9, 11, ax, az, wall);
   }
   // facade et rosace
-  b.box(cx + ax * (maxL - 2), 0, cz + az * (maxL - 2), 4, 26, 40, ax, az, wall);
+  b.box(cx + ax * (maxL - 2), y, cz + az * (maxL - 2), 4, 26, 40.5, ax, az, wall);
 }
 
 export function buildCity(data, scene, quality, clearings = [], opts = {}) {
@@ -64,6 +66,7 @@ export function buildCity(data, scene, quality, clearings = [], opts = {}) {
   // --- Batiments --------------------------------------------------------------------------
   // v2 : [kind, h*10, toit*10, niveaux, style(+16 vitrines), couleur toit, x0, z0, ...]
   const off = (data.version || 1) >= 2 ? 6 : 2;
+  const lidar = terrainInfo.ok && off === 6 ? parseRoofs(data) : new Map(); // toits releves au LiDAR le long de la O1
   data.buildings.forEach((raw, idx) => {
     const kind = raw[0];
     const h = raw[1] / 10;
@@ -86,15 +89,26 @@ export function buildCity(data, scene, quality, clearings = [], opts = {}) {
     if (kind === 6) {
       cathedral(special.at(cx, cz), flat, C('#d8ceb6'), C('#4f5a63'));
     } else if (kind === 9) {
-      scene.add(waterTower(flat, h, quality === 'haute'));
+      const tower = waterTower(flat, h, quality === 'haute');
+      tower.position.y += heightAt(cx, cz);
+      scene.add(tower);
     } else if (kind === 8) {
-      special.at(cx, cz).prism(flat, h - 0.4, h, C('#8a9096'), false, C('#8a9096')); // auvent, pas de collision
+      const y = heightAt(cx, cz);
+      special.at(cx, cz).prism(flat, y + h - 0.4, y + h, C('#8a9096'), false, C('#8a9096')); // auvent, pas de collision
       return;
     } else {
       const ring = [];
       for (let i = 0; i < flat.length; i += 2) ring.push([flat[i], flat[i + 1]]);
       const v2 = off === 6 ? raw : [kind, raw[1], 0, Math.max(1, Math.round(h / 3.1)), 2, -1];
-      addBuilding(facadeAt(cx, cz), prepare(v2, ring, idx));
+      const rec = prepare(v2, ring, idx);
+      rec.base = Infinity; // pied du batiment : point le plus bas du sol sous son contour
+      for (const [x, z] of ring) rec.base = Math.min(rec.base, heightAt(x, z));
+      const L = lidar.get(idx), fb = facadeAt(cx, cz);
+      if (L && L.bnd.length >= 3) addLidarBuilding(fb, rec, L); // toit releve au LiDAR (forme simple et plane)
+      else {
+        const roofAt = addBuilding(fb, rec);
+        if (L) addChimneys(fb, rec, L.chim, roofAt); // toit dessine, cheminees reelles
+      }
       // Collision 60 cm en retrait : rues (OSM) et emprises (cadastre IGN) ne viennent pas de la meme source
       const inner = ring.length <= 60 ? insetRing(ring, 0.6) : null;
       if (inner) flat = new Float32Array(inner.flat());
@@ -102,19 +116,19 @@ export function buildCity(data, scene, quality, clearings = [], opts = {}) {
     collide.insertBox(minX, minZ, maxX, maxZ, { poly: flat, minX, minZ, maxX, maxZ, h });
   });
 
-  // --- Sol : zones vertes, eau, places pietonnes -----------------------------------------
-  for (const a of data.areas) {
+  // --- Sol : zones vertes, eau, places pietonnes (peintes dans la texture du relief, terrain.js) ---
+  if (!terrainInfo.ok) for (const a of data.areas) {
     const [col, y] = AREA_STYLE[a[0]] || AREA_STYLE[1];
     const flat = a.slice(1).map((v) => v / 10);
     if (flat.length < 6) continue;
     try { ground.at(flat[0], flat[1]).polygon(flat, y, C(col)); } catch (e) { /* polygone degenere */ }
   }
-  for (const p of data.plazas) {
+  if (!terrainInfo.ok) for (const p of data.plazas) {
     const flat = p.map((v) => v / 10);
     if (flat.length < 6) continue;
     try { ground.at(flat[0], flat[1]).polygon(flat, 0.11, C('#d9d2c3')); } catch (e) { /* */ }
   }
-  for (const w of data.water_lines) {
+  if (!terrainInfo.ok) for (const w of data.water_lines) {
     const pts = toPts(w, 1);
     ground.at(pts[0][0], pts[0][1]).ribbon(pts, w[0] / 10, 0.03, C('#6fa3c4'));
   }
@@ -147,12 +161,44 @@ export function buildCity(data, scene, quality, clearings = [], opts = {}) {
     trackRails(b, pts, 0.2, steel);
   }
 
+  // --- Ponts : tablier en beton et parapets (le relief LiDAR passe dessous : canal, rails, rue en tranchee) ---
+  const concrete = C('#aaa69d');
+  for (const br of bridgeList()) {
+    const pts = [], ys = [];
+    for (let i = 0; i + 1 < br.pts.length; i++) {
+      const [ax, az] = br.pts[i], [bx, bz] = br.pts[i + 1], L = br.cum[i + 1] - br.cum[i];
+      const n = Math.max(1, Math.ceil(L / 3));
+      for (let k = 0; k < n; k++) { pts.push([ax + ((bx - ax) * k) / n, az + ((bz - az) * k) / n]); ys.push(br.y0 + ((br.y1 - br.y0) * (br.cum[i] + (L * k) / n)) / br.L); }
+    }
+    pts.push(br.pts[br.pts.length - 1]); ys.push(br.y1);
+    const half = br.w / 2 + 0.7, b = special.at(pts[0][0], pts[0][1]);
+    const Lp = offsetPts(pts, -half), Rp = offsetPts(pts, half);
+    const top = (i, side) => [(side < 0 ? Lp : Rp)[i][0], ys[i] + 0.05, (side < 0 ? Lp : Rp)[i][1]];
+    const bot = (i, side) => [(side < 0 ? Lp : Rp)[i][0], ys[i] - 0.85, (side < 0 ? Lp : Rp)[i][1]];
+    for (let i = 0; i + 1 < pts.length; i++) {
+      for (const [y, up] of [[0.05, 1], [-0.85, -1]]) { // dessus et sous-face
+        const v = [Lp[i], Rp[i], Lp[i + 1], Rp[i + 1]].map((p, k) => b.vert(p[0], ys[i + (k >> 1)] + y, p[1], 0, up, 0, 0.02, 0.02, concrete));
+        if (up > 0) b.idx.push(v[0], v[3], v[2], v[0], v[1], v[3]); else b.idx.push(v[0], v[2], v[3], v[0], v[3], v[1]);
+      }
+      const dx = pts[i + 1][0] - pts[i][0], dz = pts[i + 1][1] - pts[i][1], L = Math.hypot(dx, dz) || 1;
+      for (const side of [-1, 1]) {
+        const nx = (-dz / L) * side, nz = (dx / L) * side;
+        b.wall(bot(i, side), bot(i + 1, side), top(i + 1, side), top(i, side), nx, nz, concrete);           // rive du tablier
+        const p0 = top(i, side), p1 = top(i + 1, side), h = br.kind === 0 ? 1.0 : 1.2;                     // parapet
+        const q0 = [p0[0], p0[1] + h, p0[2]], q1 = [p1[0], p1[1] + h, p1[2]];
+        b.wall(p0, p1, q1, q0, nx, nz, concrete);
+        b.wall(p0, p1, q1, q0, -nx, -nz, concrete);
+      }
+    }
+  }
+
   // Sol general : 3 km decoupes en carreaux de 100 m, deplace avec la camera. (Un seul immense
   // quadrilatere donne une profondeur imprecise qui fait « traverser » le sol par-dessus les rues.)
   const gnd = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000, 30, 30),
     new THREE.MeshLambertMaterial({ color: '#a7ad97', polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }));
   gnd.rotation.x = -Math.PI / 2;
-  gnd.position.y = -0.03;
+  const groundY = terrainInfo.ok ? terrainInfo.min - 1.5 : -0.03; // avec le relief : simple fond sous le maillage du sol
+  gnd.position.y = groundY;
   gnd.receiveShadow = true;
   scene.add(gnd);
 
@@ -201,7 +247,7 @@ export function buildCity(data, scene, quality, clearings = [], opts = {}) {
   }
   addTrees(scene, kept, r, shadows);
 
-  return { collide, bounds, setNight: facade.setNight, treeCount: kept.length, ground: gnd };
+  return { collide, bounds, setNight: facade.setNight, treeCount: kept.length, ground: gnd, groundY };
 }
 
 function toPts(arr, start) {
@@ -256,10 +302,11 @@ function addTrees(scene, trees, r, shadows) {
       const [x, z, rr] = list[i];
       let th = 2.2 + r() * 1.8, cr = 2.2 + r() * 2.2;
       if (rr) { cr = Math.min(6.5, Math.max(1.8, rr)); th = 2 + cr * 0.55; } // houppier mesure sur la photo
-      m.compose(p.set(x, 0, z), q.identity(), s.set(1, th, 1));
+      const y = heightAt(x, z) - 0.1;
+      m.compose(p.set(x, y, z), q.identity(), s.set(1, th + 0.1, 1));
       trunk.setMatrixAt(i, m);
       q.setFromAxisAngle(up, r() * 6.28);
-      m.compose(p.set(x, th + cr * 0.75, z), q, s.set(cr, cr * (0.85 + r() * 0.35), cr));
+      m.compose(p.set(x, y + th + cr * 0.75, z), q, s.set(cr, cr * (0.85 + r() * 0.35), cr));
       crown.setMatrixAt(i, m);
       crown.setColorAt(i, greens[Math.floor(r() * greens.length)]);
     }

@@ -3,6 +3,7 @@ import * as THREE from '../vendor/three.module.js';
 import { Path, Grid, rng, offsetPts, cleanPts, chaikin, clamp } from './geo.js';
 import { GeoBuilder, ChunkedBuilder } from './builder.js';
 import { makeTram, placeTram, textTexture, TRAM } from './models.js';
+import { heightAt, attachProfile } from './terrain.js';
 
 // Noms d'arrets : le GTFS est en majuscules sans accents.
 const NAMES = {
@@ -94,7 +95,7 @@ export function buildNetwork(net, scene, quality, city) {
     const pr0 = projectSeq(full, d.stops);
     // On coupe la boucle d'approche avant le 1er arret et le haut-le-pied apres le dernier.
     const sA = pr0[0].s - 90, sB = pr0[pr0.length - 1].s + 70;
-    const path = snapToLane(full.slice(sA, sB), roadIndex);
+    const path = attachProfile(snapToLane(full.slice(sA, sB), roadIndex));
     const stops = projectSeq(path, d.stops).map((pr, i) => {
       const st = d.stops[i];
       return { id: st.id, raw: st.name, name: prettyName(st.name), x: st.x, z: st.z, s: pr.s, lat: pr.lat, dist: pr.dist, i };
@@ -168,7 +169,7 @@ export function buildNetwork(net, scene, quality, city) {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), up = new THREE.Vector3(0, 1, 0);
     for (const [geo, mat] of parts) {
       const im = new THREE.InstancedMesh(geo, mat, lamps.length);
-      lamps.forEach(([x, z, yaw], k) => im.setMatrixAt(k, m4.compose(new THREE.Vector3(x, 0.1, z), q.setFromAxisAngle(up, yaw), one)));
+      lamps.forEach(([x, z, yaw], k) => im.setMatrixAt(k, m4.compose(new THREE.Vector3(x, heightAt(x, z) - 0.05, z), q.setFromAxisAngle(up, yaw), one)));
       im.castShadow = quality === 'haute';
       scene.add(im);
     }
@@ -179,7 +180,7 @@ export function buildNetwork(net, scene, quality, city) {
     // voie prolongee de 40 m aux deux bouts : la rame (32 m) doit tenir le long du quai terminus
     const raw = net.shapes[p.shape];
     const ext = (a, b) => { const L = Math.hypot(a[0] - b[0], a[1] - b[1]) || 1; return [a[0] + (a[0] - b[0]) / L * 40, a[1] + (a[1] - b[1]) / L * 40]; };
-    const path = Path.smooth([ext(raw[0], raw[1]), ...raw, ext(raw[raw.length - 1], raw[raw.length - 2])], 15, 3);
+    const path = attachProfile(Path.smooth([ext(raw[0], raw[1]), ...raw, ext(raw[raw.length - 1], raw[raw.length - 2])], 15, 3));
     const stops = projectSeq(path, p.stops).map((pr, i) => {
       const st = p.stops[i];
       return { id: st.id, raw: st.name, name: prettyName(st.name), x: st.x, z: st.z, s: pr.s, lat: pr.lat, dist: pr.dist };
@@ -234,8 +235,11 @@ export function buildNetwork(net, scene, quality, city) {
       const rx = -a.tz, rz = a.tx;
       const b = tracks.at(a.x, a.z);
       const px = a.x + rx * 3.0, pz = a.z + rz * 3.0;
-      b.box(px, 0, pz, 36, 2.6, 0.32, a.tx, a.tz, '#cfcbc3');
-      b.box(px + rx * 1.1, 0.32, pz + rz * 1.1, 0.08, 0.3, 0.04, a.tx, a.tz, '#e9d200');
+      // quai de 36 m qui suit la pente de la rue, bande d'eveil jaune cote voie
+      const along = [];
+      for (let k = -18; k <= 18.01; k += 3) { const q = pat.path.at(st.s + k); along.push([q.x, q.z]); }
+      b.slab(offsetPts(along, 3.0), 2.6, 0.32, '#cfcbc3');
+      b.ribbon(offsetPts(along, 2.05), 0.25, 0.335, '#e9d200');
       shelter(b, px + rx * 0.6 - a.tx * 5, pz + rz * 0.6 - a.tz * 5, a.tx, a.tz, rx, rz, tramColor, 0.32);
       if (!labelDone.has(st.raw)) { labelDone.add(st.raw); labels.push(label(st.name, px, pz, 3.9, 'T', net.tram.color)); }
     }
@@ -253,7 +257,7 @@ export function buildNetwork(net, scene, quality, city) {
       const rx = -Math.cos(yaw), rz = Math.sin(yaw);
       const px = x + rx * 2.4, pz = z + rz * 2.4;
       q.setFromAxisAngle(up, yaw + Math.PI); // bras du poteau tourne vers la voie
-      m.compose(new THREE.Vector3(px, 0, pz), q, one);
+      m.compose(new THREE.Vector3(px, heightAt(px, pz) - 0.1, pz), q, one);
       poles.setMatrixAt(i, m);
       arms.setMatrixAt(i, m);
     });
@@ -261,7 +265,7 @@ export function buildNetwork(net, scene, quality, city) {
       const pts = [];
       for (let s = 0; s <= pat.path.length; s += 25) {
         const p = pat.path.at(s);
-        if (Math.hypot(p.x, p.z) > 1100) pts.push(new THREE.Vector3(p.x, 6.0, p.z));
+        if (Math.hypot(p.x, p.z) > 1100) pts.push(new THREE.Vector3(p.x, pat.path.yAt(s) + 6.0, p.z));
         else if (pts.length) { if (pts.length > 1) wire.push(pts.splice(0)); else pts.length = 0; }
       }
       if (pts.length > 1) wire.push(pts);
@@ -285,6 +289,7 @@ export function buildNetwork(net, scene, quality, city) {
 
 function shelter(b, x, z, tx, tz, rx, rz, color, y0 = 0.1) {
   // Abribus : toit, paroi du fond, 2 poteaux, banc, poteau d'arret avec drapeau couleur ligne.
+  y0 += heightAt(x, z);
   const bx = x + rx * 0.7, bz = z + rz * 0.7; // paroi cote batiments
   b.box(x, y0 + 2.45, z, 4.2, 1.7, 0.12, tx, tz, '#e8e8e6');
   b.box(bx, y0, bz, 4.0, 0.06, 2.4, tx, tz, '#9fb3bf');
@@ -325,7 +330,7 @@ function label(text, x, z, y, badge, color) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: true }));
-  sp.position.set(x, y, z);
+  sp.position.set(x, heightAt(x, z) + y, z);
   sp.scale.set(5.3, 1.0, 1);
   sp.userData.base = sp.scale.clone();
   return sp;

@@ -1,9 +1,36 @@
 // Accumulateur de geometrie : on fusionne des milliers d'objets en quelques maillages
 // (indispensable pour tenir 60 i/s sur une puce graphique integree).
 import * as THREE from '../vendor/three.module.js';
-import { offsetPts } from './geo.js';
+import { offsetPts, densify, cleanPts } from './geo.js';
+import { surfaceAt, heightAt } from './terrain.js';
 
 const tmpColor = new THREE.Color();
+
+// Recoupe une polyligne la ou le relief s'ecarte de plus de 4 cm d'une ligne droite (rien a faire sur le plat :
+// on garde des maillages legers pour les puces graphiques integrees).
+const TOL = 0.04;
+function drape(pts) {
+  const out = [pts[0]];
+  const split = (a, b, ha, hb, depth) => {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (depth < 7 && L > 2.5) {
+      let bad = L > 48;
+      for (const t of [0.25, 0.5, 0.75]) {
+        if (bad) break;
+        bad = Math.abs(heightAt(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t) - (ha + (hb - ha) * t)) > TOL;
+      }
+      if (bad) {
+        const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], hm = heightAt(m[0], m[1]);
+        split(a, m, ha, hm, depth + 1);
+        split(m, b, hm, hb, depth + 1);
+        return;
+      }
+    }
+    out.push(b);
+  };
+  for (let i = 1; i < pts.length; i++) split(pts[i - 1], pts[i], heightAt(...pts[i - 1]), heightAt(...pts[i]), 0);
+  return out;
+}
 
 export class GeoBuilder {
   constructor() {
@@ -18,32 +45,83 @@ export class GeoBuilder {
   tri(a, b, c) { this.idx.push(a, b, c); }
   quad(a, b, c, d) { this.idx.push(a, b, c, a, c, d); }
 
-  // Ruban plat le long d'une polyligne (route, trottoir, rail...).
-  ribbon(pts, width, y, color, uvScale = 0) {
+  // Ruban le long d'une polyligne (route, trottoir, rail...), pose sur le relief a y au-dessus du sol (ou du
+  // tablier d'un pont). flat=true : hauteur y absolue. Les rubans larges sont recoupes en long pour suivre le sol.
+  ribbon(pts, width, y, color, uvScale = 0, flat = false) {
     if (pts.length < 2) return;
     const c = color.isColor ? color : tmpColor.set(color);
-    const L = offsetPts(pts, -width / 2), R = offsetPts(pts, width / 2);
+    if (!flat) pts = drape(cleanPts(pts, 0.05));
+    if (pts.length < 2) return;
+    let cols = 1;
+    if (!flat && width > 8) { // ruban large : recoupe en long seulement si le devers du sol l'exige
+      const L = offsetPts(pts, -width / 2), R = offsetPts(pts, width / 2);
+      if (pts.some((p, i) => Math.abs(heightAt(p[0], p[1]) - (heightAt(...L[i]) + heightAt(...R[i])) / 2) > TOL)) cols = Math.ceil(width / 8);
+    }
+    const lines = [];
+    for (let k = 0; k <= cols; k++) lines.push(offsetPts(pts, -width / 2 + (width * k) / cols));
     let s = 0;
-    const base = this.count;
-    for (let i = 0; i < pts.length; i++) {
+    const base = this.count, n = pts.length;
+    for (let i = 0; i < n; i++) {
       if (i > 0) s += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
       const v = uvScale ? s / uvScale : 0;
-      this.vert(L[i][0], y, L[i][1], 0, 1, 0, 0, v, c);
-      this.vert(R[i][0], y, R[i][1], 0, 1, 0, 1, v, c);
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
+      const tx = b[0] - a[0], tz = b[1] - a[1];
+      for (let k = 0; k <= cols; k++) {
+        const [x, z] = lines[k][i];
+        this.vert(x, flat ? y : surfaceAt(x, z, tx, tz) + y, z, 0, 1, 0, k / cols, v, c);
+      }
     }
-    for (let i = 0; i < pts.length - 1; i++) {
-      const a = base + 2 * i;
-      // Ordre choisi pour que la face regarde vers +y (gauche = +offset negatif, cf. geo.js)
-      this.idx.push(a, a + 3, a + 2, a, a + 1, a + 3);
+    const W = cols + 1;
+    for (let i = 0; i < n - 1; i++) {
+      for (let k = 0; k < cols; k++) {
+        const v00 = base + i * W + k, v01 = v00 + 1, v10 = v00 + W, v11 = v10 + 1;
+        // Ordre choisi pour que la face regarde vers +y (gauche = +offset negatif, cf. geo.js)
+        this.idx.push(v00, v11, v10, v00, v01, v11);
+      }
     }
+  }
+
+  // Dalle posee sur le relief le long d'une polyligne (quai de tram) : dessus a h au-dessus du sol, flancs et
+  // bouts descendus 30 cm sous le sol (pas de jour sous un quai en pente).
+  slab(pts, width, h, color) {
+    pts = densify(cleanPts(pts, 0.05), 4);
+    if (pts.length < 2) return;
+    const c = color.isColor ? color.clone() : new THREE.Color(color);
+    this.ribbon(pts, width, h, c);
+    const n = pts.length;
+    const edges = [offsetPts(pts, -width / 2), offsetPts(pts, width / 2)];
+    const col = (x, z) => [[x, heightAt(x, z) - 0.3, z], [x, heightAt(x, z) + h, z]];
+    for (let i = 0; i < n - 1; i++) {
+      for (const e of edges) {
+        const [b0, t0] = col(...e[i]), [b1, t1] = col(...e[i + 1]);
+        const dx = e[i + 1][0] - e[i][0], dz = e[i + 1][1] - e[i][1], L = Math.hypot(dx, dz) || 1;
+        const side = e === edges[1] ? 1 : -1; // normale vers l'exterieur
+        this.wall(b0, b1, t1, t0, (-dz / L) * side, (dx / L) * side, c);
+      }
+    }
+    for (const [k, s] of [[0, -1], [n - 1, 1]]) {
+      const [lb, lt] = col(...edges[0][k]), [rb, rt] = col(...edges[1][k]);
+      const a = pts[Math.max(0, k - 1)], b = pts[Math.min(n - 1, k + 1)];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      this.wall(lb, rb, rt, lt, ((b[0] - a[0]) / L) * s, ((b[1] - a[1]) / L) * s, c);
+    }
+  }
+
+  // Quadrilatere vertical (p0 p1 en bas, p2 p3 en haut) tourne vers la normale horizontale (nx, nz).
+  wall(p0, p1, p2, p3, nx, nz, c) {
+    const v = [p0, p1, p2, p3].map((p) => this.vert(p[0], p[1], p[2], nx, 0, nz, 0.02, 0.02, c));
+    const ux = p1[0] - p0[0], uz = p1[2] - p0[2], wy = p3[1] - p0[1];
+    // normale geometrique de (p0, p1, p3) ~ (u x w) : (-uz*wy, 0, ux*wy)
+    if (-uz * wy * nx + ux * wy * nz >= 0) this.idx.push(v[0], v[1], v[3], v[3], v[1], v[2]);
+    else this.idx.push(v[0], v[3], v[1], v[3], v[2], v[1]);
   }
 
   disc(x, z, r, y, color, seg = 10) {
     const c = color.isColor ? color : tmpColor.set(color);
-    const center = this.vert(x, y, z, 0, 1, 0, 0, 0, c);
+    const center = this.vert(x, heightAt(x, z) + y, z, 0, 1, 0, 0, 0, c);
     for (let k = 0; k <= seg; k++) {
-      const a = (k / seg) * Math.PI * 2;
-      this.vert(x + Math.cos(a) * r, y, z + Math.sin(a) * r, 0, 1, 0, 0, 0, c);
+      const a = (k / seg) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      this.vert(px, heightAt(px, pz) + y, pz, 0, 1, 0, 0, 0, c);
     }
     for (let k = 0; k < seg; k++) this.tri(center, center + 2 + k, center + 1 + k);
   }

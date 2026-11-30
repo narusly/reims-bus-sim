@@ -1,7 +1,11 @@
 // Service voyageurs : arrets, horaires GTFS, voyageurs, demandes d'arret, ponctualite, note.
 import * as THREE from '../vendor/three.module.js';
 import { makePerson } from './models.js';
+import { makeSosie } from './sosie.js';
 import { rng } from './geo.js';
+
+// part des voyageurs qui sont le sosie de l'auteur (sosie.js) ; ?sosie=1 pour verifier (tous des sosies)
+const SOSIE = Math.min(1, +new URLSearchParams(location.search).get('sosie') || 0.08);
 import { heightAt } from './terrain.js';
 
 export const fmt = (sec) => {
@@ -29,6 +33,7 @@ export class Mission {
   constructor({ route, trip, vehicle, audio, hud, scene, seed = 1 }) {
     this.route = route; this.vehicle = vehicle; this.audio = audio; this.hud = hud; this.scene = scene;
     this.r = rng(seed);
+    this.rs = rng(seed ^ 0x5051); // tirage des sosies, a part : le reste du service ne change pas
     this.isBus = route.mode === 'bus';
     this.stops = route.stops.map((st, i) => ({
       ...st, arr: trip.t[i][0], dep: trip.t[i][1], status: 'pending', waiting: 0, alight: 0, requested: false,
@@ -233,7 +238,7 @@ export class Mission {
       const n = Math.min(st.waiting, 12);
       st.peopleIds = [];
       for (let i = 0; i < n; i++) {
-        const p = makePerson(this.r);
+        const p = this.newPerson();
         const along = (this.r() - 0.5) * (this.isBus ? 6 : 20), side = this.isBus ? (this.r() * 1.2 - 0.3) : this.r() * 1.2;
         const sideSign = this.isBus ? st.side || 1 : 1;
         const rx = -a.tz * sideSign, rz = a.tx * sideSign;
@@ -251,8 +256,9 @@ export class Mission {
       if (p.state === 'walk') {
         const dx = p.target[0] - p.mesh.position.x, dz = p.target[1] - p.mesh.position.z;
         const d = Math.hypot(dx, dz);
-        if (d < 0.3) { p.state = p.after; }
+        if (d < 0.3) { p.state = p.after; p.mesh.userData.stand?.(); }
         else {
+          p.mesh.userData.walk?.(dt);
           const step = Math.min(d, 1.5 * dt);
           p.mesh.position.x += (dx / d) * step; p.mesh.position.z += (dz / d) * step;
           p.mesh.rotation.y = Math.atan2(dx, dz);
@@ -289,9 +295,11 @@ export class Mission {
     if (p) { p.state = 'walk'; p.target = this.doorPoint(0); p.after = 'gone'; }
   }
 
+  newPerson() { return this.rs() < SOSIE ? makeSosie(this.rs) : makePerson(this.r); }
+
   spawnAlight() {
     const [x, z] = this.doorPoint(1);
-    const p = makePerson(this.r);
+    const p = this.newPerson();
     p.position.set(x, heightAt(x, z) + (this.isBus ? 0.12 : 0.32), z);
     this.scene.add(p);
     const pose = this.vehicle.pose();

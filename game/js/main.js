@@ -12,6 +12,7 @@ import { GeoBuilder } from './builder.js';
 import { offsetPts, clamp, lerp } from './geo.js';
 import { buildMoulin, moulinClearings } from './landmarks.js';
 import { buildPresidents, presidentsClearing } from './presidents.js';
+import { buildSelfie } from './sosie.js';
 import { OrthoGround, makeCorridor } from './ortho.js';
 import { loadTerrain, TerrainGround, heightAt, surfaceAt, terrainInfo } from './terrain.js';
 
@@ -89,7 +90,20 @@ const volumeRow = () => ({
   change: (d) => { settings.volume = clamp(settings.volume + d, 0, 10); audio.setVolume(settings.volume); save(); },
 });
 // Musique de bord de la O1 (seulement si audio/musique/manifest.json existe)
-const setMusic = (v) => { if (v > 0) settings.musicLast = v; settings.music = v; audio.setMusicLevel(v); save(); };
+const musicBtn = $('musicbtn');
+const showMusicState = () => {
+  const on = settings.music > 0;
+  musicBtn.innerHTML = `${on ? '🔊' : '🔇'} Musique : <b>${on ? 'oui' : 'non'}</b> <kbd>M</kbd> <kbd>↓</kbd>`;
+  musicBtn.classList.toggle('off', !on);
+};
+const setMusic = (v) => { if (v > 0) settings.musicLast = v; settings.music = v; audio.setMusicLevel(v); save(); showMusicState(); };
+const toggleMusic = () => {
+  setMusic(settings.music > 0 ? 0 : settings.musicLast || DEFAULTS.music);
+  hud.toast(settings.music > 0 ? `♪ ${audio.musicTitle}` : 'Musique coupée', 'info', 'music', 2);
+};
+// bouton du HUD : jamais de focus (sinon Espace, qui ouvre les portes, le recliquerait)
+musicBtn.addEventListener('mousedown', (e) => e.preventDefault());
+musicBtn.addEventListener('click', () => { audio.unlock(); toggleMusic(); musicBtn.blur(); });
 const musicRow = () => ({
   label: 'Musique (O1)',
   get value() { return volLabel(settings.music, 'Coupée'); },
@@ -165,6 +179,8 @@ async function load() {
   network = buildNetwork(net, scene, settings.quality, cityData);
   moulin = buildMoulin(scene, net.origin, cityInfo.collide, settings.quality === 'haute', MOULIN);
   presidents = buildPresidents(scene, network, audio);
+  // le sosie de l'auteur fait un selfie devant le moulin (pose= : verifier les autres poses)
+  buildSelfie(scene, moulin.mark, MOULIN === '1618' ? 1.6 : 1, (DEBUG && params.get('pose')) || 'selfie');
   presidents.forceTalk = DEBUG && params.has('bulles');
   hud.prerender(cityData, cityInfo.bounds, network, [moulin.mark]);
   $('loading').style.display = 'none';
@@ -311,7 +327,7 @@ function startService(choice) {
   $('linebadge').textContent = route.line === 'TRAM' ? 'TRAM' : route.line;
   $('linebadge').style.background = route.color;
   $('headsign').textContent = route.headsign;
-  hud.show(true);
+  hud.show(!(DEBUG && params.has('nohud'))); // nohud=1 : captures sans tableau de bord
   state = 'drive';
   const st0 = mission.stops[0];
   hud.toast(`Service ${route.line === 'TRAM' ? 'tram' : 'O1'} vers ${route.headsign}, départ de ${st0.name} à ${hm(st0.dep)}`, 'stop', null, 7);
@@ -319,9 +335,11 @@ function startService(choice) {
   if (!audio.ready) hud.toast('Clique une fois dans la fenêtre pour activer le son', 'warn', null, 8);
   const music = route.mode === 'bus' && !SIM && !!audio.musicTitle;
   audio.music(music); // la musique continue si on enchaine un autre service O1
-  if (music && settings.music > 0) hud.toast(`♪ ${audio.musicTitle} · M (↓ manette) pour couper la musique`, 'info', 'music', 6);
+  musicBtn.hidden = !music;
+  showMusicState();
+  if (music && settings.music > 0) hud.toast(`♪ ${audio.musicTitle} · bouton Musique en bas à droite, ou M (↓ manette)`, 'info', 'music', 6);
   if (SIM) setTimeout(runSim, 0);
-  if (DEBUG) report('stops', route.stops.map((st) => `${st.name}=${Math.round(st.s)}`).join(' ') + ` long=${Math.round(route.path.length)}`);
+  if (DEBUG) report('stops', mission.stops.map((st) => `${st.name}=${Math.round(st.s)}/${st.waiting}`).join(' ') + ` long=${Math.round(route.path.length)}`);
 }
 
 function endGame() {
@@ -474,10 +492,7 @@ function drive(dt, light = false) {
   if (input.was('pause')) { openPause(); return; }
   if (input.was('camera')) { g.cam = (g.cam + 1) % CAMS.length; g.camPos = null; hud.toast(`Caméra : ${CAMS[g.cam]}`, 'info', 'cam', 1.5); }
   if (input.was('guide') && g.guide) { settings.guide = !settings.guide; g.guide.visible = settings.guide; save(); }
-  if (input.was('music') && v.mode === 'bus' && audio.musicTitle) {
-    setMusic(settings.music > 0 ? 0 : settings.musicLast || DEFAULTS.music);
-    hud.toast(settings.music > 0 ? `♪ ${audio.musicTitle}` : 'Musique coupée', 'info', 'music', 2);
-  }
+  if (input.was('music') && v.mode === 'bus' && audio.musicTitle) toggleMusic();
   if (input.was('reverse')) {
     if (Math.abs(v.v) < 0.4) { v.gear = -v.gear; audio.ding(); hud.toast(v.gear < 0 ? 'Marche arrière' : 'Marche avant', 'info', 'gear', 1.5); }
     else hud.toast('Arrêtez-vous pour changer de sens de marche', 'warn', 'gear', 2);
@@ -546,7 +561,7 @@ function drive(dt, light = false) {
     g.dbgT = (g.dbgT || 0) + dt;
     if (g.dbgT > (TEST ? 10 : 2)) {
       g.dbgT = 0;
-      report('st', JSON.stringify({ x: Math.round(v.x), z: Math.round(v.z), y: Math.round(pose.y * 10) / 10, T: Math.round(g.T), kmh: Math.round(v.v * 36) / 10, s: Math.round(trk.s), dist: Math.round(trk.dist), next: m.next, nextName: m.nextStop?.name, nextS: Math.round(m.nextStop?.s || 0), onboard: m.onboard, score: m.score, doors: v.doorsOpen, trams: network.traffic.active.length, snd: audio.ctx?.state, mus: Math.round(audio.musicTime * 10) / 10, musGain: Math.round((audio.mus?.gain?.gain.value ?? -1) * 100) / 100, fps: Math.round(1 / Math.max(dt, 1e-3)) }));
+      report('st', JSON.stringify({ x: Math.round(v.x), z: Math.round(v.z), y: Math.round(pose.y * 10) / 10, T: Math.round(g.T), kmh: Math.round(v.v * 36) / 10, s: Math.round(trk.s), dist: Math.round(trk.dist), next: m.next, nextName: m.nextStop?.name, nextS: Math.round(m.nextStop?.s || 0), onboard: m.onboard, people: m.people.length, sosies: m.people.filter((p) => p.mesh.userData.sosie).length, score: m.score, doors: v.doorsOpen, trams: network.traffic.active.length, snd: audio.ctx?.state, mus: Math.round(audio.musicTime * 10) / 10, musGain: Math.round((audio.mus?.gain?.gain.value ?? -1) * 100) / 100, fps: Math.round(1 / Math.max(dt, 1e-3)) }));
     }
   }
   if (m.finished && !g.endShown) {

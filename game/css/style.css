@@ -97,7 +97,12 @@ kbd { background: #343c46; border-radius: 4px; padding: 1px 6px; font-family: in
 .bar { width: 9px; height: 100%; background: #2a3038; border-radius: 4px; position: relative; overflow: hidden; }
 .bar i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--bad); }
 .bar.thr i { background: var(--good); }
-#sound { position: absolute; bottom: 16px; right: 16px; background: var(--bg); padding: 8px 12px; border-radius: 8px; font-size: 13px; color: var(--warn); }
+#sound { position: absolute; bottom: 62px; right: 16px; background: var(--bg); padding: 8px 12px; border-radius: 8px; font-size: 13px; color: var(--warn); }
+#musicbtn { position: absolute; bottom: 16px; right: 16px; pointer-events: auto; cursor: pointer; background: var(--bg); color: var(--fg); border: 1px solid rgba(255,255,255,0.18); border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px; }
+#musicbtn:hover { border-color: var(--accent); }
+#musicbtn b { color: var(--good); }
+#musicbtn.off b { color: var(--mute); }
+#musicbtn kbd { font: inherit; font-size: 11px; color: var(--mute); border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 0 4px; margin-left: 2px; }
 
 #note { font-size: 54px; font-weight: 800; color: var(--accent); }
 #notemsg { color: var(--mute); margin-bottom: 14px; }

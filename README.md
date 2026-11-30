@@ -31,6 +31,7 @@ Navigateur conseillé : **Edge ou Chrome** (lecture fiable de la manette). Il fa
 | Clignotants | L1 / R1 | A / E |
 | Regarder autour | stick droit | – |
 | Guidage au sol | ↑ | G |
+| Couper / remettre la musique (O1) | ↓ | M |
 | Revenir sur l'itinéraire (−5) | Create | Retour arrière |
 | Pause | Options | Échap |
 
@@ -43,6 +44,7 @@ Navigateur conseillé : **Edge ou Chrome** (lecture fiable de la manette). Il fa
 - **Note sur 20** en fin de service. On peut ensuite enchaîner le service retour au départ du terminus.
 - **Jour et nuit** selon l'heure du service (fenêtres allumées et phares la nuit).
 - **Annonces des arrêts façon Citura** : jingle, nom de l'arrêt, carillon, et « Terminus » avant le nom du terminus, avec la voix et les jingles du tram Citura de 2018. 22 des 24 stations du tram sont dites par la vraie voix, ainsi que Gare Centre et Opéra sur la O1. Les autres arrêts sont nommés par la synthèse vocale entre les mêmes jingles. Les deux jingles (`game/audio/jingles`, 2,5 s chacun) sont fournis. La voix n'est pas fournie (voir *Régénérer les données*) : sans elle, tous les noms passent en synthèse vocale, toujours entre les jingles.
+- **Musique de bord sur la O1** : « Rois sans couronne » tourne en boucle pendant le service, s'efface pendant les annonces et les paroles des personnages, et baisse de moitié en pause. Réglage **Musique (O1)** dans le menu et la pause. Le morceau et son `manifest.json` (`{"titre": "...", "fichier": "....mp3"}`) sont dans `game/audio/musique/` : pour changer de musique, il suffit de remplacer le fichier et le manifeste. Sans manifeste, le réglage n'apparaît pas.
 - Les **trams** circulent aux heures réelles du GTFS. Le gong sonne quand un tram arrive sur vous.
 - **Le moulin de la Housse**, à 74 m du terminus de la O1 : la sculpture de Jacques-Victor André (1997, acier inoxydable) à sa place réelle sur le campus, avec sa flèche octogonale évasée, son moyeu ovale et sa longue barre rayée en hélice, immobile comme la vraie. Un panneau raconte son histoire. Le moulin à vent d'origine se dressait à l'emplacement de l'actuel château d'eau, modélisé lui aussi.
 - **Des « futurs présidents » perdus au terminus** : cinq personnages génériques en costume (attaché-case, plan déplié, téléphone, écharpe tricolore) errent sur la pelouse derrière l'abribus Moulin de la Housse. Ils répètent « Je suis perdu(e) dans la banlieue », en bulle et à voix haute quand le bus est à l'arrêt près d'eux.
@@ -75,6 +77,7 @@ Trois niveaux dans le menu : **Basse** (PC lents, résolution réduite, moins d'
 - Rues, parcs, arbres hors O1, voies ferrées, cathédrale et châteaux d'eau : © contributeurs [OpenStreetMap](https://www.openstreetmap.org/copyright), licence ODbL.
 - Moteur 3D : [three.js](https://threejs.org) r160 (MIT), fourni dans `game/vendor/`.
 - Jingles des annonces (`game/audio/jingles`) : extraits des annonces du tram Citura de 2018. Droits réservés à leurs titulaires, utilisés sans but commercial, et retirés sur simple demande.
+- Musique de bord (`game/audio/musique`) : « Rois sans couronne », morceau généré avec Gemini (Google).
 - Sculpture « Moulin de la Housse » : emplacement et socle d'après OpenStreetMap (way 557011995). Les proportions sont estimées d'après une vidéo, faute de dimensions publiées.
 - Moulin de 1618 : restitué d'après le *Pourtraict de la ville, cité et université de Reims*, gravé par Hugues Picart en 1618 (Bibliothèque municipale de Reims, XXXI III C 1, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:XXXI_III_c1_BMR22_245_plan_Reims_par_Picart_(moulin).jpg)).
 
@@ -136,7 +139,7 @@ game/js/network.js       tracés recalés sur les rues OSM, abribus, voies et st
 game/js/vehicles.js      physique du bus (modèle bicyclette, braquage ~49°, pente, collisions) et du tram
 game/js/mission.js       service voyageurs : arrêts, horaires, voyageurs, pénalités, note
 game/js/input.js         manette (API Gamepad, PS5) et clavier
-game/js/audio.js         sons synthétisés (diesel à boîte automatique, tram électrique), limiteur, annonces Citura ou synthèse
+game/js/audio.js         sons synthétisés (diesel à boîte automatique, tram électrique), limiteur, annonces Citura ou synthèse, musique de bord
 game/js/landmarks.js     moulin de la Housse (sculpture de 1997, ou moulin de 1618), châteaux d'eau
 game/js/presidents.js    personnages du terminus Moulin de la Housse (errance, bulles, voix)
 game/js/hud.js           tableau de bord, mini-carte, messages

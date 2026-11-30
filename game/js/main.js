@@ -19,7 +19,7 @@ const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
 // --- Reglages (memorises dans le navigateur) ----------------------------------------------------
-const DEFAULTS = { quality: 'normale', guide: true, volume: 8, mode: 0, dir: 0 };
+const DEFAULTS = { quality: 'normale', guide: true, volume: 8, music: 7, mode: 0, dir: 0 };
 let settings = { ...DEFAULTS };
 try {
   const saved = JSON.parse(localStorage.getItem('rbs-settings') || '{}');
@@ -80,12 +80,20 @@ addEventListener('unhandledrejection', (e) => showErr(`${e.reason?.message || e.
 const input = new Input();
 const audio = new Audio();
 audio.setVolume(settings.volume);
-const volLabel = () => (settings.volume === 0 ? 'Coupé'
-  : `<span class="vol">${Array.from({ length: 10 }, (_, i) => `<i${i < settings.volume ? ' class="on"' : ''}></i>`).join('')}</span>${settings.volume * 10} %`);
+audio.setMusicLevel(settings.music);
+const volLabel = (v, off = 'Coupé') => (v === 0 ? off
+  : `<span class="vol">${Array.from({ length: 10 }, (_, i) => `<i${i < v ? ' class="on"' : ''}></i>`).join('')}</span>${v * 10} %`);
 const volumeRow = () => ({
   label: 'Volume',
-  get value() { return volLabel(); },
+  get value() { return volLabel(settings.volume); },
   change: (d) => { settings.volume = clamp(settings.volume + d, 0, 10); audio.setVolume(settings.volume); save(); },
+});
+// Musique de bord de la O1 (seulement si audio/musique/manifest.json existe)
+const setMusic = (v) => { if (v > 0) settings.musicLast = v; settings.music = v; audio.setMusicLevel(v); save(); };
+const musicRow = () => ({
+  label: 'Musique (O1)',
+  get value() { return volLabel(settings.music, 'Coupée'); },
+  change: (d) => setMusic(clamp(settings.music + d, 0, 10)),
 });
 const hud = new Hud();
 if (DEBUG) { const t = hud.toast.bind(hud); hud.toast = (text, kind, key, dur) => { if (!key || !hud.keyed.has(key)) report('toast', `${fmtT()} [${kind}] ${text}`); t(text, kind, key, dur); }; }
@@ -161,6 +169,10 @@ async function load() {
   hud.prerender(cityData, cityInfo.bounds, network, [moulin.mark]);
   $('loading').style.display = 'none';
   audio.loadAnnouncements(); // jingles Citura + voix enregistree si elle est presente en local (tools/cut_citura.py)
+  if (!SIM && await audio.loadMusicManifest()) { // musique de bord de la O1, chargee en fond
+    audio.loadMusic();
+    for (const e of document.querySelectorAll('.mushelp')) e.hidden = false;
+  }
   if (DEBUG) audio.onDebug = (m) => report('snd', `${fmtT()} ${m} (extraits charges : ${Object.keys(audio.ann?.buf || {}).length})`);
   audio.unlock(); // demarre tout de suite si le navigateur autorise la lecture automatique (jouer.bat)
   buildMenu();
@@ -213,6 +225,7 @@ function menuRows() {
     { label: 'Graphismes', value: { basse: 'Basse (PC lent)', normale: 'Normale', haute: 'Haute (ombres)' }[settings.quality], change: (d) => { const l = ['basse', 'normale', 'haute']; settings.quality = l[(l.indexOf(settings.quality) + 3 + d) % 3]; } },
     { label: 'Guidage au sol', value: settings.guide ? 'Oui' : 'Non', change: () => { settings.guide = !settings.guide; } },
     volumeRow(),
+    ...(audio.musicTitle ? [musicRow()] : []),
     { label: '', value: '▶  PRENDRE LE SERVICE', action: () => startService(menu.svc[settings.dir].deps[menu.depIdx]), big: true },
   ];
 }
@@ -241,6 +254,7 @@ function showMenu() {
   $('pause').style.display = 'none';
   $('results').style.display = 'none';
   $('menu').style.display = 'flex';
+  audio.music(false);
   refresh = () => { menu.rows = menuRows(); renderRows($('menurows'), menu.rows, menu.focus); };
   refresh();
 }
@@ -303,6 +317,9 @@ function startService(choice) {
   hud.toast(`Service ${route.line === 'TRAM' ? 'tram' : 'O1'} vers ${route.headsign}, départ de ${st0.name} à ${hm(st0.dep)}`, 'stop', null, 7);
   hud.toast(route.mode === 'bus' ? 'Ouvre les portes (✕ / Espace) pour faire monter les voyageurs' : 'Ouvre les portes (✕ / Espace) au quai', 'info', null, 7);
   if (!audio.ready) hud.toast('Clique une fois dans la fenêtre pour activer le son', 'warn', null, 8);
+  const music = route.mode === 'bus' && !SIM && !!audio.musicTitle;
+  audio.music(music); // la musique continue si on enchaine un autre service O1
+  if (music && settings.music > 0) hud.toast(`♪ ${audio.musicTitle} · M (↓ manette) pour couper la musique`, 'info', 'music', 6);
   if (SIM) setTimeout(runSim, 0);
   if (DEBUG) report('stops', route.stops.map((st) => `${st.name}=${Math.round(st.s)}`).join(' ') + ` long=${Math.round(route.path.length)}`);
 }
@@ -404,7 +421,7 @@ function updateCamera(dt) {
 
 // --- Boucle -----------------------------------------------------------------------------------------
 let last = performance.now(), lightT = 0, menuT = 0, gongCool = 0;
-let fpsAcc = 0, fpsN = 0;
+let fpsAcc = 0, fpsN = 0, musDbg = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const raw = (now - last) / 1000;
@@ -439,6 +456,11 @@ function frame(now) {
     else if (TEST) { for (let k = 0; k < TEST && state === 'drive'; k++) drive(0.05, k < TEST - 1); }
     else drive(dt);
   }
+  audio.musicTick(dt, state === 'pause');
+  if (DEBUG && audio.mus && (musDbg += raw) > 3) {
+    musDbg = 0;
+    report('mus', `${state} t=${audio.musicTime.toFixed(1)} gain=${(audio.mus.gain?.gain.value ?? -1).toFixed(2)} charge=${!!audio.mus.el} ctx=${audio.ctx?.state}`);
+  }
   if (moulin) moulin.update(dt);
   if (terrain) terrain.update(dt, camera.position.x, camera.position.z);
   if (ortho) ortho.update(dt, camera.position.x, camera.position.z);
@@ -452,6 +474,10 @@ function drive(dt, light = false) {
   if (input.was('pause')) { openPause(); return; }
   if (input.was('camera')) { g.cam = (g.cam + 1) % CAMS.length; g.camPos = null; hud.toast(`Caméra : ${CAMS[g.cam]}`, 'info', 'cam', 1.5); }
   if (input.was('guide') && g.guide) { settings.guide = !settings.guide; g.guide.visible = settings.guide; save(); }
+  if (input.was('music') && v.mode === 'bus' && audio.musicTitle) {
+    setMusic(settings.music > 0 ? 0 : settings.musicLast || DEFAULTS.music);
+    hud.toast(settings.music > 0 ? `♪ ${audio.musicTitle}` : 'Musique coupée', 'info', 'music', 2);
+  }
   if (input.was('reverse')) {
     if (Math.abs(v.v) < 0.4) { v.gear = -v.gear; audio.ding(); hud.toast(v.gear < 0 ? 'Marche arrière' : 'Marche avant', 'info', 'gear', 1.5); }
     else hud.toast('Arrêtez-vous pour changer de sens de marche', 'warn', 'gear', 2);
@@ -520,7 +546,7 @@ function drive(dt, light = false) {
     g.dbgT = (g.dbgT || 0) + dt;
     if (g.dbgT > (TEST ? 10 : 2)) {
       g.dbgT = 0;
-      report('st', JSON.stringify({ x: Math.round(v.x), z: Math.round(v.z), y: Math.round(pose.y * 10) / 10, T: Math.round(g.T), kmh: Math.round(v.v * 36) / 10, s: Math.round(trk.s), dist: Math.round(trk.dist), next: m.next, nextName: m.nextStop?.name, nextS: Math.round(m.nextStop?.s || 0), onboard: m.onboard, score: m.score, doors: v.doorsOpen, trams: network.traffic.active.length, snd: audio.ctx?.state, fps: Math.round(1 / Math.max(dt, 1e-3)) }));
+      report('st', JSON.stringify({ x: Math.round(v.x), z: Math.round(v.z), y: Math.round(pose.y * 10) / 10, T: Math.round(g.T), kmh: Math.round(v.v * 36) / 10, s: Math.round(trk.s), dist: Math.round(trk.dist), next: m.next, nextName: m.nextStop?.name, nextS: Math.round(m.nextStop?.s || 0), onboard: m.onboard, score: m.score, doors: v.doorsOpen, trams: network.traffic.active.length, snd: audio.ctx?.state, mus: Math.round(audio.musicTime * 10) / 10, musGain: Math.round((audio.mus?.gain?.gain.value ?? -1) * 100) / 100, fps: Math.round(1 / Math.max(dt, 1e-3)) }));
     }
   }
   if (m.finished && !g.endShown) {
@@ -607,6 +633,7 @@ function openPause() {
     { label: '', value: 'Revenir sur l\'itinéraire (−5)', action: () => { $('pause').style.display = 'none'; state = 'drive'; resetOnRoute(); } },
     { label: '', value: 'Recommencer ce service', action: () => { const c = { route: game.route, trip: game.trip }; startService(c); } },
     volumeRow(),
+    ...(game.route.mode === 'bus' && audio.musicTitle ? [musicRow()] : []),
     { label: '', value: 'Menu principal', action: () => { endGame(); buildMenu(); menu.focus = 0; showMenu(); } },
   ];
   refresh = () => { menu.rows = rows; renderRows($('pauserows'), rows, menu.focus); };

@@ -76,6 +76,76 @@ export class Audio {
 
   get citura() { return !!(this.ann && this.ann.buf.A && this.ann.buf.B); } // jingles disponibles
 
+  // --- Musique de bord (ligne O1) -----------------------------------------------------------------------
+  // audio/musique/manifest.json { titre, fichier } : sans lui (version en ligne), pas de musique.
+  // Le fichier est charge en entier (3-4 Mo) puis lu en boucle par un element <audio> : boucle propre
+  // meme sur un serveur sans lecture partielle, et pas les ~50 Mo d'un morceau entierement decode.
+  async loadMusicManifest(base = 'audio/musique/') {
+    try {
+      const r = await fetch(`${base}manifest.json`);
+      if (!r.ok) return null;
+      const man = await r.json();
+      this.mus = { title: man.titre, url: base + man.fichier, el: null, gain: null, want: false, level: 7, idle: 0 };
+      return man.titre;
+    } catch (e) { return null; }
+  }
+
+  async loadMusic() {
+    const m = this.mus;
+    if (!m || m.el || m.loading) return;
+    m.loading = true;
+    try {
+      const r = await fetch(m.url);
+      if (!r.ok) { this.mus = null; return; }
+      const el = document.createElement('audio');
+      el.src = URL.createObjectURL(await r.blob());
+      el.loop = true;
+      el.preload = 'auto';
+      m.el = el;
+    } catch (e) { this.mus = null; }
+  }
+
+  get musicTitle() { return this.mus?.title || null; }
+  musicGain(v) { return (v / 10) ** 2; } // 7 = reglage par defaut, sous le moteur
+  setMusicLevel(v) { if (this.mus) this.mus.level = v; }
+
+  // Demande de lecture (service O1) ou d'arret ; une nouvelle prise de service repart du debut du morceau.
+  music(on) {
+    const m = this.mus;
+    if (!m) return;
+    if (on && !m.want && m.el && m.idle > 1.5) m.el.currentTime = 0;
+    m.want = on;
+  }
+
+  // A chaque image : volume, effacement pendant les annonces et les paroles des personnages, pause.
+  musicTick(dt, paused) {
+    const m = this.mus;
+    if (!m || !this.ctx) return;
+    if (!m.el) { if (m.want) this.loadMusic(); return; }
+    if (!m.gain) {
+      m.gain = this.ctx.createGain();
+      m.gain.gain.value = 0;
+      this.ctx.createMediaElementSource(m.el).connect(m.gain);
+      m.gain.connect(this.master);
+    }
+    const play = m.want && m.level > 0 && this.enabled;
+    const speaking = this.busy || (window.speechSynthesis && speechSynthesis.speaking);
+    const target = play ? this.musicGain(m.level) * (speaking ? 0.3 : 1) * (paused ? 0.5 : 1) : 0;
+    m.gain.gain.setTargetAtTime(target, this.ctx.currentTime, speaking ? 0.12 : 0.35);
+    if (play) {
+      m.idle = 0;
+      m.retry = (m.retry || 0) - dt;
+      if (m.el.paused && this.ready && m.retry <= 0) {
+        m.retry = 1; // lecture refusee tant qu'on n'a pas clique : on reessaie
+        m.el.play().catch(() => {});
+      }
+    } else {
+      m.idle += dt;
+      if (m.idle > 1.5 && !m.el.paused) m.el.pause(); // apres le fondu
+    }
+  }
+  get musicTime() { return this.mus?.el && !this.mus.el.paused ? this.mus.el.currentTime : -1; }
+
   // Jingle, nom de l'arret (voix enregistree si on l'a, sinon synthese), carillon ; « Terminus » avant le nom.
   announceStop(raw, name, terminus = false) {
     if (!this.enabled) return;

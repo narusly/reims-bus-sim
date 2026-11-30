@@ -20,6 +20,7 @@ export const ACTIONS = {
   reset: { pad: 8, keys: ['Backspace'] },
   pause: { pad: 9, keys: ['Escape', 'KeyP'] },
   guide: { pad: 12, keys: ['KeyG'] },
+  music: { pad: 13, keys: ['Semicolon', 'KeyM'] }, // touche M sur un clavier AZERTY (et QWERTY)
   up: { pad: 12, keys: ['ArrowUp'] },
   down: { pad: 13, keys: ['ArrowDown'] },
   left: { pad: 14, keys: ['ArrowLeft'] },

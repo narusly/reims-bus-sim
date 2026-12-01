@@ -82,6 +82,14 @@ Trois niveaux dans le menu : **Basse** (PC lents, résolution réduite, moins d'
 - Sculpture « Moulin de la Housse » : emplacement et socle d'après OpenStreetMap (way 557011995). Les proportions sont estimées d'après une vidéo, faute de dimensions publiées.
 - Moulin de 1618 : restitué d'après le *Pourtraict de la ville, cité et université de Reims*, gravé par Hugues Picart en 1618 (Bibliothèque municipale de Reims, XXXI III C 1, [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:XXXI_III_c1_BMR22_245_plan_Reims_par_Picart_(moulin).jpg)).
 
+## Droits d'auteur
+
+© 2026 Maxime Fruntes. Tous droits réservés.
+
+Le code, les modèles 3D et les outils de ce dépôt sont visibles pour être lus, et le jeu pour être joué, mais aucune licence n'est accordée. Télécharger le jeu pour y jouer est permis. Réutiliser, modifier ou redistribuer le code demande l'accord de l'auteur.
+
+Les éléments listés ci-dessus (données IGN, OpenStreetMap et GTFS, three.js, jingles, musique) gardent leurs propres licences et droits, de même que les données qui en sont tirées dans `game/data/`.
+
 ## Régénérer les données
 
 ```bash
